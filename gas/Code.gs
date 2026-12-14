@@ -26,8 +26,14 @@ function doPost(e) {
     const resultRows = [];
     const eventRows = [];
     const now = new Date();
+    if (records.length > 50) throw new Error("too many records");
     records.forEach(function (r) {
       if (r.type !== "session") return;
+      // 形式チェック（学年-組-番号、テストIDは英数字とハイフンのみ）
+      if (!/^\d-\d{1,2}-\d{1,2}$/.test(String(r.studentId))) return;
+      if (!/^[a-z0-9-]{1,40}$/.test(String(r.testId))) return;
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(r.sessionId))) return;
+      if ((r.events || []).length > 3000) r.events = r.events.slice(0, 3000);
       if (isDuplicate_(results, r.sessionId)) return; // 再送による重複を除外
       resultRows.push([
         now, r.sessionId, r.studentId, r.testId, r.mode,
@@ -52,8 +58,18 @@ function doPost(e) {
   }
 }
 
-/** 教員ダッシュボード用：結果一覧を返す（?test=テストID で絞り込み） */
+/**
+ * 教員ダッシュボード用：結果一覧を返す
+ *   ?key=先生用キー（必須）&test=テストID（絞り込み、省略可）
+ * 先生用キーは「プロジェクトの設定 → スクリプト プロパティ」に
+ * TEACHER_KEY として保存する（GitHub には載せない）。
+ * キーが未設定・不一致のときは何も返さない。
+ */
 function doGet(e) {
+  const p = (e && e.parameter) || {};
+  const key = PropertiesService.getScriptProperties().getProperty("TEACHER_KEY");
+  if (!p.key && !key) return json_({ ok: true, message: "受信の準備ができています" });
+  if (!key || p.key !== key) return json_({ ok: false, error: "unauthorized" });
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const sheet = ss.getSheetByName(SHEET_RESULTS);
   if (!sheet) return json_({ ok: true, rows: [] });
@@ -81,6 +97,12 @@ function getSheet_(ss, name, header) {
 }
 
 function appendRows_(sheet, rows) {
+  // = + - @ で始まる文字列が数式として扱われないようにする
+  rows = rows.map(function (row) {
+    return row.map(function (v) {
+      return typeof v === "string" && /^[=+\-@]/.test(v) ? "'" + v : v;
+    });
+  });
   sheet.getRange(sheet.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
 }
 
