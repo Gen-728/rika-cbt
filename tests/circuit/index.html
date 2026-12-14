@@ -2,23 +2,41 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>電気回路（直列・並列）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>電気回路</title>
   <link rel="stylesheet" href="../../css/base.css">
+  <link rel="stylesheet" href="circuit.css">
 </head>
 <body>
-  <main class="start">
-    <h1>電気回路（直列・並列）</h1>
-    <div class="card">
-      <p>このテストは準備中です。</p>
-      <p class="note" id="info"></p>
-      <a href="../../index.html">← もどる</a>
+  <div class="cbt">
+    <header class="bar">
+      <span id="taskNo"></span>
+      <span id="who"></span>
+    </header>
+
+    <div class="work">
+      <aside id="panel"></aside>
+
+      <svg id="board" viewBox="60 40 880 560" preserveAspectRatio="xMidYMid meet" aria-label="実験台">
+        <defs>
+          <radialGradient id="halo">
+            <stop offset="0%" stop-color="#fff59d" stop-opacity="0.95"/>
+            <stop offset="55%" stop-color="#ffe082" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#ffe082" stop-opacity="0"/>
+          </radialGradient>
+          <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+            <path d="M40,0 H0 V40" fill="none" stroke="#dde2e8" stroke-width="1"/>
+          </pattern>
+        </defs>
+        <rect width="1000" height="640" fill="url(#grid)"/>
+        <g id="layer"></g>
+      </svg>
     </div>
-  </main>
-  <script type="module">
-    const p = new URLSearchParams(location.search);
-    document.getElementById("info").textContent =
-      `生徒ID: ${p.get("sid") ?? "-"} ／ モード: ${p.get("mode") === "test" ? "本番" : "練習"}`;
-  </script>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="modal" hidden></div>
+
+  <script type="module" src="circuit.js"></script>
 </body>
 </html>
