@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>理科 実技CBT</title>
+  <link rel="stylesheet" href="css/base.css">
+</head>
+<body>
+  <main class="start">
+    <h1>理科 実技CBT</h1>
+
+    <form id="startForm" class="card">
+      <fieldset>
+        <legend>あなたの番号</legend>
+        <div class="row">
+          <label>学年 <select name="grade" required>
+            <option value="">-</option><option>1</option><option>2</option><option>3</option>
+          </select></label>
+          <label>組 <input name="cls" inputmode="numeric" pattern="[0-9]{1,2}" required size="2"></label>
+          <label>番号 <input name="num" inputmode="numeric" pattern="[0-9]{1,2}" required size="2"></label>
+        </div>
+        <p class="note">名前は入力しません。</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>テスト</legend>
+        <select name="test" required>
+          <option value="">選んでください</option>
+          <option value="circuit">電気回路（直列・並列）</option>
+          <option value="burner" disabled>ガスバーナー（準備中）</option>
+        </select>
+      </fieldset>
+
+      <fieldset>
+        <legend>モード</legend>
+        <label><input type="radio" name="mode" value="practice" checked> 練習（ヒントあり）</label>
+        <label><input type="radio" name="mode" value="test"> 本番</label>
+      </fieldset>
+
+      <button type="submit" class="primary">はじめる</button>
+    </form>
+
+    <p id="outbox" class="note"></p>
+  </main>
+
+  <script type="module">
+    import { pendingCount, retrySend } from "./js/logger.js";
+
+    const form = document.getElementById("startForm");
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const studentId = `${f.get("grade")}-${f.get("cls")}-${f.get("num")}`;
+      const params = new URLSearchParams({ sid: studentId, mode: f.get("mode") });
+      location.href = `tests/${f.get("test")}/index.html?${params}`;
+    });
+
+    // 未送信データがあれば表示して再送
+    const box = document.getElementById("outbox");
+    const show = () => {
+      const n = pendingCount();
+      box.textContent = n ? `未送信の結果が ${n} 件あります（自動で再送します）` : "";
+    };
+    show();
+    retrySend().then(show);
+  </script>
+</body>
+</html>

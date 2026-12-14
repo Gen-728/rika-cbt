@@ -1,0 +1,28 @@
+:root {
+  --bg: #f6f7f9;
+  --fg: #1d2330;
+  --muted: #5b6475;
+  --card: #ffffff;
+  --line: #d5d9e0;
+  --accent: #1f6feb;
+  font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.start { max-width: 560px; margin: 0 auto; padding: 24px 16px; }
+h1 { font-size: 1.6rem; margin: 0 0 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+fieldset { border: none; padding: 0; margin: 0 0 20px; }
+legend { font-weight: 700; margin-bottom: 8px; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; }
+label { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin-right: 12px; }
+input, select { font-size: 1.1rem; min-height: 44px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; }
+input[type="radio"] { min-height: auto; width: 22px; height: 22px; }
+select[name="test"] { width: 100%; }
+button.primary {
+  width: 100%; min-height: 52px; font-size: 1.2rem; font-weight: 700;
+  color: #fff; background: var(--accent); border: none; border-radius: 10px;
+}
+.note { color: var(--muted); font-size: 0.9rem; }

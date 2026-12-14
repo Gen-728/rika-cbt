@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>電気回路（直列・並列）</title>
+  <link rel="stylesheet" href="../../css/base.css">
+</head>
+<body>
+  <main class="start">
+    <h1>電気回路（直列・並列）</h1>
+    <div class="card">
+      <p>このテストは準備中です。</p>
+      <p class="note" id="info"></p>
+      <a href="../../index.html">← もどる</a>
+    </div>
+  </main>
+  <script type="module">
+    const p = new URLSearchParams(location.search);
+    document.getElementById("info").textContent =
+      `生徒ID: ${p.get("sid") ?? "-"} ／ モード: ${p.get("mode") === "test" ? "本番" : "練習"}`;
+  </script>
+</body>
+</html>
