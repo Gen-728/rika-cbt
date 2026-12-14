@@ -149,7 +149,8 @@ function doPost(e) {
       }
 
       resultRows.push([
-        now, r.sessionId, r.studentId, r.testId, r.mode === "test" ? "本番" : "練習",
+        // 生徒ID「2-3-15」が日付に変換されないよう、先頭に ' を付けて文字列として保存
+        now, r.sessionId, "'" + r.studentId, r.testId, r.mode === "test" ? "本番" : "練習",
         score, max, Number(r.durationSec) || "",
         criteria.map(function (c) { return (c.passed ? "○" : "×") + String(c.label).slice(0, 60); }).join(" / "),
         flags.join(" / "),
@@ -220,6 +221,10 @@ function getSheet_(ss, name, header) {
   sh = ss.insertSheet(name);
   sh.appendRow(header);
   sh.setFrozenRows(1);
+  if (name === SHEET_RESULTS) {
+    sh.getRange("A:A").setNumberFormat("yyyy/MM/dd HH:mm:ss"); // 受信日時は時刻まで表示
+    sh.getRange("C:C").setNumberFormat("@");                   // 生徒IDは文字列
+  }
   return sh;
 }
 
@@ -242,7 +247,9 @@ function isDuplicate_(sheet, sessionId) {
 
 /** 本番モードで、同じ生徒ID・同じテストの提出がすでにあるか */
 function hasTestSubmission_(sheet, pendingRows, studentId, testId) {
-  const match = function (row) { return row[2] === studentId && row[3] === testId && row[4] === "本番"; };
+  const match = function (row) {
+    return String(row[2]).replace(/^'/, "") === studentId && row[3] === testId && row[4] === "本番";
+  };
   if (pendingRows.some(match)) return true;
   const last = sheet.getLastRow();
   if (last < 2) return false;
