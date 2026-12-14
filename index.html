@@ -10,7 +10,7 @@
   <main class="start">
     <h1>理科 実技CBT</h1>
 
-    <form id="startForm" class="card">
+    <form id="startForm" class="card" novalidate>
       <fieldset>
         <legend>あなたの番号</legend>
         <div class="row">
@@ -38,32 +38,86 @@
         <label><input type="radio" name="mode" value="test"> 本番</label>
       </fieldset>
 
-      <button type="submit" class="primary">はじめる</button>
+      <fieldset id="codeField">
+        <legend>受付コード</legend>
+        <input name="code" inputmode="numeric" autocomplete="off" maxlength="6" size="8" placeholder="6けたの数字">
+        <p class="note" id="codeNote">先生が伝えた6けたの数字を入力します。</p>
+      </fieldset>
+
+      <p id="error" class="error" role="alert"></p>
+      <button type="submit" class="primary" id="startBtn">はじめる</button>
     </form>
 
     <p id="outbox" class="note"></p>
   </main>
 
   <script type="module">
-    import { pendingCount, retrySend } from "./js/logger.js";
+    import { CONFIG } from "./js/config.js";
+    import { pendingCount, retrySend, lastSendError, checkCode, setCode, getCode } from "./js/logger.js";
 
     const form = document.getElementById("startForm");
-    form.addEventListener("submit", (e) => {
+    const err = document.getElementById("error");
+    const btn = document.getElementById("startBtn");
+    const codeNote = document.getElementById("codeNote");
+
+    // 結果の送信先がなければ受付コードは不要
+    if (!CONFIG.GAS_URL) document.getElementById("codeField").hidden = true;
+    form.code.value = getCode();
+
+    const updateNote = () => {
+      codeNote.textContent = form.mode.value === "test"
+        ? "先生が伝えた6けたの数字を入力します。"
+        : "先生が伝えた6けたの数字を入力します。練習では空欄でもかまいません（その場合、結果は先生に送られません）。";
+    };
+    form.addEventListener("change", updateNote);
+    updateNote();
+
+    const MESSAGES = {
+      bad_code: "受付コードがちがいます。もう一度確かめてください。",
+      closed: "今は受付をしていません。先生に確かめてください。",
+      busy: "混み合っています。少し待ってから、もう一度「はじめる」を押してください。",
+    };
+
+    form.addEventListener("submit", async (e) => {
       e.preventDefault();
+      err.textContent = "";
       const f = new FormData(form);
-      const studentId = `${f.get("grade")}-${f.get("cls")}-${f.get("num")}`;
-      const params = new URLSearchParams({ sid: studentId, mode: f.get("mode") });
+      const cls = String(f.get("cls")).trim(), num = String(f.get("num")).trim();
+      if (!f.get("grade") || !/^\d{1,2}$/.test(cls) || !/^\d{1,2}$/.test(num)) {
+        err.textContent = "学年・組・番号を数字で入力してください。"; return;
+      }
+      if (!f.get("test")) { err.textContent = "テストを選んでください。"; return; }
+
+      const mode = f.get("mode");
+      const code = String(f.get("code") || "").trim();
+      if (CONFIG.GAS_URL && (mode === "test" || code)) {
+        if (!/^\d{6}$/.test(code)) { err.textContent = "受付コード（6けたの数字）を入力してください。"; return; }
+        btn.disabled = true; btn.textContent = "確認中…";
+        const r = await checkCode(code);
+        btn.disabled = false; btn.textContent = "はじめる";
+        if (MESSAGES[r]) { err.textContent = MESSAGES[r]; return; }
+        // r === "offline" のときは、そのまま始めて後で送信する
+      }
+      setCode(code);
+      retrySend().then(showOutbox);
+
+      const studentId = `${f.get("grade")}-${Number(cls)}-${Number(num)}`;
+      const params = new URLSearchParams({ sid: studentId, mode });
       location.href = `tests/${f.get("test")}/index.html?${params}`;
     });
 
     // 未送信データがあれば表示して再送
     const box = document.getElementById("outbox");
-    const show = () => {
+    function showOutbox() {
       const n = pendingCount();
-      box.textContent = n ? `未送信の結果が ${n} 件あります（自動で再送します）` : "";
-    };
-    show();
-    retrySend().then(show);
+      if (!n) { box.textContent = ""; return; }
+      const e = lastSendError();
+      box.textContent = (e === "bad_code" || e === "closed")
+        ? `送信できていない結果が ${n} 件あります。正しい受付コードを入れて「はじめる」を押すと送信します。`
+        : `未送信の結果が ${n} 件あります（自動で再送します）`;
+    }
+    showOutbox();
+    retrySend().then(showOutbox);
   </script>
 </body>
 </html>

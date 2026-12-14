@@ -26,3 +26,5 @@ button.primary {
   color: #fff; background: var(--accent); border: none; border-radius: 10px;
 }
 .note { color: var(--muted); font-size: 0.9rem; }
+.error { color: #c62828; font-weight: 700; min-height: 1.2em; margin: 0 0 12px; }
+fieldset[hidden] { display: none; }

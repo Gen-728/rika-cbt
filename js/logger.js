@@ -4,9 +4,17 @@
 // 教員ダッシュボードでの「操作リプレイ」もこのログから再現する。
 // =============================================================
 import { CONFIG } from "./config.js";
-import { createStorage, Outbox } from "./storage.js";
+import { createStorage, Outbox, checkCode } from "./storage.js";
 
 const outbox = new Outbox(createStorage());
+const CODE_KEY = "rika-cbt:code";
+
+/** 受付コード（タブを閉じると消える） */
+export const getCode = () => sessionStorage.getItem(CODE_KEY) || "";
+export function setCode(code) {
+  sessionStorage.setItem(CODE_KEY, code);
+  if (code) outbox.setCode(code); // 空欄のときは、送信待ちの記録のコードを消さない
+}
 
 export class Session {
   /**
@@ -20,8 +28,14 @@ export class Session {
     this.studentId = studentId;
     this.testId = testId;
     this.mode = mode;
+    this.code = getCode();
     this.startedAt = performance.now();
     this.events = [];
+  }
+
+  /** 結果を送るかどうか（練習で受付コードがなければ送らない） */
+  get willSend() {
+    return !(CONFIG.GAS_URL && this.mode === "practice" && !this.code);
   }
 
   /** 操作を1件記録する */
@@ -38,8 +52,10 @@ export class Session {
 
   /** テスト終了：結果とログをまとめて送信キューへ */
   async finish(result) {
+    if (!this.willSend) return true;
     outbox.enqueue({
       type: "session",
+      code: this.code,
       sessionId: this.id,
       studentId: this.studentId,
       testId: this.testId,
@@ -49,14 +65,16 @@ export class Session {
       durationSec: +((performance.now() - this.startedAt) / 1000).toFixed(1),
       score: result.score,
       maxScore: result.maxScore,
-      criteria: result.criteria, // [{id, label, passed, note}]
+      criteria: result.criteria, // [{id, label, passed}]
       events: this.events,
     });
     return outbox.flush();
   }
 }
 
+export { checkCode };
 export const pendingCount = () => outbox.pending;
+export const lastSendError = () => outbox.lastError;
 export const retrySend = () => outbox.flush();
 // ページを開き直したときに未送信分を送る
 window.addEventListener("online", () => outbox.flush());

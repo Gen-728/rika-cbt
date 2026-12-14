@@ -2,7 +2,7 @@
 // 電気回路テスト：画面と操作
 // URL: tests/circuit/index.html?sid=2-3-15&mode=practice|test&tasks=series,parallel,...
 // =============================================================
-import { Session, pendingCount, retrySend } from "../../js/logger.js";
+import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
 import { simulate, RANGES } from "./sim.js";
 import { GEOM, renderPart, renderTerminals, termXY, wireGeom, meterFace } from "./parts.js";
 import { TASKS, TASK_ORDER } from "./tasks.js";
@@ -396,13 +396,34 @@ function showEnd() {
     <h2>おつかれさまでした</h2>
     <div>${summary}</div>
     <p class="note" id="sendState"></p>
+    <div id="recode" hidden>
+      <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
+      <button type="button" id="recodeBtn">送信する</button>
+    </div>
     <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+
+  const state = document.getElementById("sendState");
+  const recode = document.getElementById("recode");
   const show = () => {
+    if (!session.willSend) {
+      state.textContent = "受付コードを入れていないので、練習の結果は先生に送られていません。";
+      return;
+    }
     const n = pendingCount();
-    document.getElementById("sendState").textContent = n
-      ? `結果を送信中です（残り ${n} 件）。この画面を閉じないでください。`
-      : "結果は保存されました。";
+    const e = lastSendError();
+    recode.hidden = !(n && (e === "bad_code" || e === "closed"));
+    if (!n) state.textContent = "結果は送信されました。";
+    else if (e === "bad_code") state.textContent = "受付コードがちがうため、結果を送信できていません。正しいコードを入れてください。";
+    else if (e === "closed") state.textContent = "受付時間外のため、結果を送信できていません。先生に知らせてください。";
+    else state.textContent = `結果を送信中です（残り ${n} 件）。この画面を閉じないでください。`;
   };
+  document.getElementById("recodeBtn").addEventListener("click", async () => {
+    const code = document.getElementById("recodeInput").value.trim();
+    const r = await checkCode(code);
+    if (r === "ok" || r === "offline") { setCode(code); state.textContent = "送信中…"; await retrySend(); }
+    else state.textContent = r === "closed" ? "今は受付をしていません。先生に知らせてください。" : "受付コードがちがいます。";
+    if (r === "ok" || r === "offline") show();
+  });
   show();
   retrySend().then(show);
   const timer = setInterval(() => { show(); if (!pendingCount()) clearInterval(timer); }, 2000);
