@@ -1,6 +1,6 @@
 // =============================================================
 // 電気回路テスト：画面と操作
-// URL: tests/circuit/index.html?sid=2-3-15&mode=practice|test&tasks=series,parallel,...
+// URL: tests/circuit/index.html?sid=2-3-15&tasks=series,parallel,...
 // =============================================================
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
 import { simulate, RANGES } from "./sim.js";
@@ -9,8 +9,6 @@ import { TASKS, TASK_ORDER } from "./tasks.js";
 
 const params = new URLSearchParams(location.search);
 const sid = params.get("sid") || "0-0-0";
-const mode = params.get("mode") === "test" ? "test" : "practice";
-const practice = mode === "practice";
 const taskKeys = (params.get("tasks") || TASK_ORDER.join(","))
   .split(",").filter((k) => TASKS[k]);
 
@@ -20,7 +18,7 @@ const panel = document.getElementById("panel");
 const toastEl = document.getElementById("toast");
 const modalEl = document.getElementById("modal");
 
-document.getElementById("who").textContent = `${sid}　${practice ? "練習" : "本番"}`;
+document.getElementById("who").textContent = sid;
 
 // 器具を最初に置く場所（シャッフルして使う）
 const SLOTS = [[190, 170], [500, 150], [810, 170], [190, 460], [500, 470], [810, 460]];
@@ -30,7 +28,6 @@ const BOARD = { x0: 110, x1: 890, y0: 110, y1: 540 };
 let ti = 0;           // 何番目の課題か
 let task, session;    // 現在の課題と記録
 let st;               // 課題の状態
-const results = [];   // 練習モードの結果表示用
 
 // ------------------------------------------------------------
 // 課題の準備
@@ -57,7 +54,7 @@ function setupTask() {
     pending: null, selectedWire: null, drag: null,
     flags: {}, liveWarned: false, answer: "",
   };
-  session = new Session({ studentId: sid, testId: `circuit-${key}`, mode });
+  session = new Session({ studentId: sid, testId: `circuit-${key}`, mode: "test" });
   session.log("start", "task", { voltage, layout: parts.map(({ id, x, y }) => ({ id, x, y })) });
   renderPanel();
   render();
@@ -90,7 +87,7 @@ function render() {
   detectEvents(sim);
 
   const partsSvg = st.parts.map((p) =>
-    renderPart(p, sim.comps[p.id], { hot: sim.short && p.type === "battery", practice })).join("");
+    renderPart(p, sim.comps[p.id], { hot: sim.short && p.type === "battery" })).join("");
 
   const wiresSvg = st.wires.map((w) => {
     const [x1, y1] = termPoint(w.a), [x2, y2] = termPoint(w.b);
@@ -133,7 +130,7 @@ function updateMeterBox(sim) {
 function detectEvents(sim) {
   const f = st.flags;
   edge("short", sim.short,
-    () => { session.log("short_start", "battery"); toast("ショートしています！ すぐにスイッチを切るか、導線をはずそう。", true); },
+    () => { session.log("short_start", "battery"); toast("電池が熱くなっています！"); },
     () => session.log("short_end", "battery"));
 
   for (const p of st.parts) {
@@ -141,10 +138,10 @@ function detectEvents(sim) {
     const c = sim.comps[p.id];
     const range = c.activeTerm ? RANGES[c.activeTerm] : Infinity;
     edge(`${p.id}_over`, c.activeTerm && c.reading > range * 1.05,
-      () => { session.log("meter_over", p.id, { term: c.activeTerm, value: c.reading }); toast("針が振り切れています！ つなぎ方や −端子を確かめよう。"); },
+      () => { session.log("meter_over", p.id, { term: c.activeTerm, value: c.reading }) },
       () => session.log("meter_over_end", p.id));
     edge(`${p.id}_rev`, c.activeTerm && c.reading < -range * 0.02,
-      () => { session.log("meter_reverse", p.id, { term: c.activeTerm }); toast("針が逆向きに振れています。+端子のつなぎ方を確かめよう。"); },
+      () => { session.log("meter_reverse", p.id, { term: c.activeTerm }) },
       () => session.log("meter_reverse_end", p.id));
   }
 
@@ -163,10 +160,6 @@ function changeCircuit(action, apply, detail) {
   const after = isLive(simulate(st.parts, st.wires));
   const live = before || after;
   session.log(action, `${detail.a}~${detail.b}`, { ...detail, live });
-  if (live && practice && !st.liveWarned && action !== "switch_toggle") {
-    st.liveWarned = true;
-    toast("配線をつなぎかえるときは、スイッチを切ってからにしよう。");
-  }
 }
 
 function addWire(a, b) {
@@ -306,7 +299,6 @@ function renderPanel() {
       </div>` : ""}
     <div class="btns">
       <div class="btnrow">
-        ${practice ? `<button type="button" id="hintBtn">ヒント</button>` : ""}
         <button type="button" id="resetBtn">やり直す</button>
       </div>
       <button type="button" id="doneBtn" class="primary">できた</button>
@@ -318,15 +310,8 @@ function renderPanel() {
     inp.addEventListener("change", () => session.log("answer_input", "answer", { value: inp.value }));
     document.getElementById("zoomBtn").addEventListener("click", showZoom);
   }
-  if (practice) document.getElementById("hintBtn").addEventListener("click", showHint);
   document.getElementById("resetBtn").addEventListener("click", resetWires);
   document.getElementById("doneBtn").addEventListener("click", submit);
-}
-
-async function showHint() {
-  session.log("hint", "task");
-  await modal(`<h3>ヒント：${task.title}</h3>${task.diagram}<p>${task.tip}</p>
-    <p class="note">回路をつなぎかえるときは、スイッチを切ってから行います。</p>`, [{ label: "とじる", cls: "primary" }]);
 }
 
 async function showZoom() {
@@ -373,25 +358,14 @@ async function submit() {
     },
   });
   session.finish({ score, maxScore: criteria.length, criteria });
-  results.push({ title: task.title, score, max: criteria.length, criteria });
-
-  if (practice) {
-    await modal(`<h3>${task.title}：${score} / ${criteria.length}</h3>${resultList(criteria)}`,
-      [{ label: ti + 1 < taskKeys.length ? "次の課題へ" : "おわる", cls: "primary" }]);
-  }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
 
-const resultList = (criteria) => `<ul class="result">${criteria.map((c) =>
-  `<li><span class="mark ${c.passed ? "ok" : "ng"}">${c.passed ? "○" : "×"}</span>${c.label}</li>`).join("")}</ul>`;
-
 function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
   layer.innerHTML = "";
-  const summary = practice
-    ? results.map((r) => `<h3>${r.title}：${r.score} / ${r.max}</h3>${resultList(r.criteria)}`).join("")
-    : "<p>おつかれさまでした。先生の指示を待ちましょう。</p>";
+  const summary = "<p>先生の指示を待ちましょう。</p>";
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <div>${summary}</div>
@@ -405,10 +379,6 @@ function showEnd() {
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");
   const show = () => {
-    if (!session.willSend) {
-      state.textContent = "受付コードを入れていないので、練習の結果は先生に送られていません。";
-      return;
-    }
     const n = pendingCount();
     const e = lastSendError();
     recode.hidden = !(n && (e === "bad_code" || e === "closed"));
@@ -433,9 +403,7 @@ function showEnd() {
 // 小さな部品
 // ------------------------------------------------------------
 let toastTimer;
-function toast(msg, always = false) {
-  if (!practice && !always) return;   // 本番ではヒントを出さない
-  if (!practice) msg = "電池が熱くなっています！";
+function toast(msg) {
   toastEl.textContent = msg;
   toastEl.hidden = false;
   clearTimeout(toastTimer);

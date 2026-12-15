@@ -35,7 +35,7 @@ export function renderPart(p, comp, opt = {}) {
   switch (p.type) {
     case "battery": body = battery(p, opt.hot); break;
     case "bulb": body = bulb(comp); break;
-    case "switch": body = sw(p, opt.practice); break;
+    case "switch": body = sw(p); break;
     case "ammeter":
     case "voltmeter": body = meter(p, comp); break;
   }
@@ -82,7 +82,7 @@ function bulb(comp) {
     <line x1="36" y1="40" x2="46" y2="40" stroke="#555" stroke-width="4"/>`;
 }
 
-function sw(p, practice) {
+function sw(p) {
   const ang = p.closed ? 0 : -34;
   return `
     <rect x="-62" y="-26" width="124" height="52" rx="8" fill="#cdb78a" stroke="#a6905f" stroke-width="2"/>
@@ -95,7 +95,7 @@ function sw(p, practice) {
     <circle cx="-49" cy="0" r="5" fill="#666"/>
     <line x1="-62" y1="0" x2="-72" y2="0" stroke="#555" stroke-width="4"/>
     <line x1="62" y1="0" x2="72" y2="0" stroke="#555" stroke-width="4"/>
-    ${practice ? `<text x="0" y="42" font-size="12" text-anchor="middle" fill="#666">タップで 入／切</text>` : ""}`;
+    <text x="0" y="42" font-size="12" text-anchor="middle" fill="#666">タップで 入／切</text>`;
 }
 
 function meter(p, comp) {

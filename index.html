@@ -28,14 +28,8 @@
         <select name="test" required>
           <option value="">選んでください</option>
           <option value="circuit">電気回路（直列・並列・電流計・電圧計）</option>
-          <option value="burner" disabled>ガスバーナー（準備中）</option>
+          <option value="burner">ガスバーナー（点火・炎の調節・消火）</option>
         </select>
-      </fieldset>
-
-      <fieldset>
-        <legend>モード</legend>
-        <label><input type="radio" name="mode" value="practice" checked> 練習（ヒントあり）</label>
-        <label><input type="radio" name="mode" value="test"> 本番</label>
       </fieldset>
 
       <fieldset id="codeField">
@@ -58,19 +52,10 @@
     const form = document.getElementById("startForm");
     const err = document.getElementById("error");
     const btn = document.getElementById("startBtn");
-    const codeNote = document.getElementById("codeNote");
 
     // 結果の送信先がなければ受付コードは不要
     if (!CONFIG.GAS_URL) document.getElementById("codeField").hidden = true;
     form.code.value = getCode();
-
-    const updateNote = () => {
-      codeNote.textContent = form.mode.value === "test"
-        ? "先生が伝えた6けたの数字を入力します。"
-        : "先生が伝えた6けたの数字を入力します。練習では空欄でもかまいません（その場合、結果は先生に送られません）。";
-    };
-    form.addEventListener("change", updateNote);
-    updateNote();
 
     const MESSAGES = {
       bad_code: "受付コードがちがいます。もう一度確かめてください。",
@@ -88,9 +73,8 @@
       }
       if (!f.get("test")) { err.textContent = "テストを選んでください。"; return; }
 
-      const mode = f.get("mode");
       const code = String(f.get("code") || "").trim();
-      if (CONFIG.GAS_URL && (mode === "test" || code)) {
+      if (CONFIG.GAS_URL) {
         if (!/^\d{6}$/.test(code)) { err.textContent = "受付コード（6けたの数字）を入力してください。"; return; }
         btn.disabled = true; btn.textContent = "確認中…";
         const r = await checkCode(code);
@@ -102,7 +86,7 @@
       retrySend().then(showOutbox);
 
       const studentId = `${f.get("grade")}-${Number(cls)}-${Number(num)}`;
-      const params = new URLSearchParams({ sid: studentId, mode });
+      const params = new URLSearchParams({ sid: studentId });
       location.href = `tests/${f.get("test")}/index.html?${params}`;
     });
 

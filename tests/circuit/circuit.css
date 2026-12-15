@@ -59,7 +59,8 @@ html, body { height: 100%; overflow: hidden; }
 }
 .modal-card h3 { margin-top: 0; }
 .modal-btns { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
-.modal-btns button { padding: 0 20px; }
+.modal-btns button { padding: 0 20px; white-space: nowrap; }
+.modal-btns button.primary { width: auto; }
 .diagram { width: 100%; max-width: 420px; display: block; margin: 0 auto; }
 .bigface { width: 100%; display: block; }
 

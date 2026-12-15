@@ -6,14 +6,15 @@
 /**
  * 理科CBT 受信用 Google Apps Script
  *
- * ファイルは2つ必要：
- *   Code.gs   … このファイル
- *   Grader.gs … tests/circuit/grader.js の中身（サーバー側で採点し直すため）
+ * ファイルは3つ必要：
+ *   Code.gs         … このファイル
+ *   Grader.gs       … tests/circuit/grader.js の中身（電気回路をサーバー側で採点し直すため）
+ *   BurnerGrader.gs … tests/burner/grader.js の中身（ガスバーナーをサーバー側で採点し直すため）
  *
  * 不正対策：
  *   - 受付コード：スプレッドシートのメニュー「理科CBT → 受付を開始する」で
  *     6けたのコードを発行。コードが正しく、受付時間内のデータだけ保存する。
- *   - 採点し直し：端末から送られた得点は使わず、回路と操作ログから採点し直す。
+ *   - 採点し直し：端末から送られた得点は使わず、操作ログから採点し直す。
  *     食い違いや不自然な点は「注意」列に書く。
  *   - 読み出し：先生用キー（スクリプト プロパティ TEACHER_KEY）が必要。
  *
@@ -124,7 +125,7 @@ function doPost(e) {
       if (!/^\d-\d{1,2}-\d{1,2}$/.test(String(r.studentId))) return;
       if (!/^[a-z0-9-]{1,40}$/.test(String(r.testId))) return;
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(String(r.sessionId))) return;
-      if (r.mode !== "practice" && r.mode !== "test") return;
+      if (r.mode !== "test") return; // 練習モードは廃止（本番のみ受け付ける）
       if (!Array.isArray(r.events)) r.events = [];
       if (r.events.length > 3000) r.events = r.events.slice(0, 3000);
       if (isDuplicate_(results, r.sessionId)) return; // 再送による重複を除外
@@ -133,7 +134,7 @@ function doPost(e) {
       let score, max, criteria, flags = [];
       let v = null;
       try {
-        v = (typeof CircuitGrader !== "undefined") ? CircuitGrader.verifySession(r) : null;
+        v = verifyByTest_(r);
       } catch (err) {
         flags.push("採点し直しでエラー：" + String(err).slice(0, 80));
       }
@@ -141,8 +142,7 @@ function doPost(e) {
         score = v.score; max = v.max; criteria = v.criteria; flags = flags.concat(v.flags);
       } else {
         score = r.score; max = r.maxScore; criteria = r.criteria || [];
-        flags.push(typeof CircuitGrader === "undefined"
-          ? "Grader.gs がないため端末の得点のまま" : "端末の得点のまま（サーバーで採点できないテスト）");
+        flags.push(missingGrader_(r) || "端末の得点のまま（サーバーで採点できないテスト）");
       }
       if (r.mode === "test" && hasTestSubmission_(results, resultRows, r.studentId, r.testId)) {
         flags.push("同じ番号で2回目以降の提出");
@@ -259,4 +259,20 @@ function hasTestSubmission_(sheet, pendingRows, studentId, testId) {
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+/** テストの種類ごとに、サーバー側の採点プログラムで採点し直す */
+function verifyByTest_(r) {
+  const id = String(r.testId);
+  if (id.indexOf("circuit-") === 0 && typeof CircuitGrader !== "undefined") return CircuitGrader.verifySession(r);
+  if (id.indexOf("burner-") === 0 && typeof BurnerGrader !== "undefined") return BurnerGrader.verifySession(r);
+  return null;
+}
+
+/** 採点プログラムのファイルが貼り付けられていないとき、その名前を返す */
+function missingGrader_(r) {
+  const id = String(r.testId);
+  if (id.indexOf("circuit-") === 0 && typeof CircuitGrader === "undefined") return "Grader.gs がないため端末の得点のまま";
+  if (id.indexOf("burner-") === 0 && typeof BurnerGrader === "undefined") return "BurnerGrader.gs がないため端末の得点のまま";
+  return "";
 }

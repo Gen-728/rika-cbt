@@ -21,9 +21,9 @@ export class Session {
    * @param {object} p
    * @param {string} p.studentId  例 "2-3-15"（学年-組-番号。氏名は扱わない）
    * @param {string} p.testId     例 "circuit-series"
-   * @param {"practice"|"test"} p.mode
+   * @param {"test"} [p.mode]
    */
-  constructor({ studentId, testId, mode }) {
+  constructor({ studentId, testId, mode = "test" }) {
     this.id = `${studentId}_${testId}_${Date.now().toString(36)}`;
     this.studentId = studentId;
     this.testId = testId;
@@ -31,11 +31,6 @@ export class Session {
     this.code = getCode();
     this.startedAt = performance.now();
     this.events = [];
-  }
-
-  /** 結果を送るかどうか（練習で受付コードがなければ送らない） */
-  get willSend() {
-    return !(CONFIG.GAS_URL && this.mode === "practice" && !this.code);
   }
 
   /** 操作を1件記録する */
@@ -52,7 +47,6 @@ export class Session {
 
   /** テスト終了：結果とログをまとめて送信キューへ */
   async finish(result) {
-    if (!this.willSend) return true;
     outbox.enqueue({
       type: "session",
       code: this.code,
