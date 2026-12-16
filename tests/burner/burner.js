@@ -51,12 +51,19 @@ const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 10);
 
 let root;          // モデル全体（この中は mm・Z軸が上）
 const P = {};      // 名前で探した部品
-let valvePivot, matchPivot, flame, matchFlame, boomFx;
+let valvePivot, cockPivot, matchPivot, flame, matchFlame, boomFx;
 const proxies = []; // 指で触りやすくするための、見えない当たり判定
 
+// モデルの寸法（mm）
+const TOP = 165;                 // 筒の口の高さ。炎はここから出る
+const GAS_Z = 54, AIR_Z = 63;    // ガス調節ねじ・空気調節ねじの中心の高さ
+const SCREW_R = 14.5;            // 2つのねじの半径
+const VALVE_AXIS = [250, 0];     // 元栓のつまみの軸
+const COCK_AXIS = [30, 0];       // コックのレバーの軸
+
 const VIEWS = {
-  full: { target: [95, 0, 150], dir: [0, -1, 0.35], half: [180, 175] },
-  near: { target: [0, 0, 36], dir: [0.12, -1, 0.45], half: [62, 52] },
+  full: { target: [110, 0, 160], dir: [0, -1, 0.35], half: [195, 180] },
+  near: { target: [12, 0, 52], dir: [0.12, -1, 0.45], half: [62, 50] },
 };
 let view = "full";
 
@@ -66,16 +73,13 @@ async function loadModel() {
   // 部品の親（mm→m の縮小と、Z上→Y上の回転を持つノード）を基準にする
   root = gltf.scene.getObjectByName("barrel").parent;
   scene.updateMatrixWorld(true); // local() で座標を変換できるようにする
-  for (const n of ["body_base", "gas_screw", "air_screw", "barrel", "gas_tap", "main_valve", "hose", "match"]) {
+  for (const n of ["body_base", "gas_screw", "air_screw", "barrel", "cock", "gas_tap", "main_valve", "hose", "match"]) {
     P[n] = root.getObjectByName(n);
     if (!P[n]) throw new Error(`モデルに部品「${n}」がありません`);
   }
-  // 元栓のレバーは、軸（x=230, y=0）を中心に回す
-  valvePivot = new THREE.Group();
-  valvePivot.position.set(230, 0, 0);
-  root.add(valvePivot);
-  valvePivot.add(P.main_valve);
-  P.main_valve.position.set(-230, 0, 0);
+  // 元栓のつまみと、コックのレバーは、それぞれの軸（上下方向）を中心に回す
+  valvePivot = pivotAt(P.main_valve, VALVE_AXIS);
+  cockPivot = pivotAt(P.cock, COCK_AXIS);
 
   // マッチは頭（原点）を中心に動かす。手に持ったように斜めにする
   matchPivot = new THREE.Group();
@@ -88,15 +92,16 @@ async function loadModel() {
   // ガス調節ねじを押さえたときの目印用に、材質を自分専用にしておく
   P.gas_screw.material = P.gas_screw.material.clone();
 
-  addProxy(P.gas_screw, "gas", new THREE.CylinderGeometry(18, 18, 12, 24).rotateX(Math.PI / 2).translate(0, 0, 29));
-  addProxy(P.air_screw, "air", new THREE.CylinderGeometry(16, 16, 15, 24).rotateX(Math.PI / 2).translate(0, 0, 42.5));
-  addProxy(P.main_valve, "valve", new THREE.BoxGeometry(34, 76, 34).translate(230, -24, 100));
+  addProxy(P.gas_screw, "gas", new THREE.CylinderGeometry(18, 18, 9, 24).rotateX(Math.PI / 2).translate(0, 0, GAS_Z));
+  addProxy(P.air_screw, "air", new THREE.CylinderGeometry(18, 18, 9, 24).rotateX(Math.PI / 2).translate(0, 0, AIR_Z));
+  addProxy(P.main_valve, "valve", new THREE.BoxGeometry(36, 36, 30).translate(VALVE_AXIS[0], 0, 58));
+  addProxy(P.cock, "cock", new THREE.BoxGeometry(18, 40, 18).translate(COCK_AXIS[0], -12, 44));
   addProxy(P.match, "match", new THREE.SphereGeometry(20, 12, 8));
 
   // 机
   const desk = new THREE.Mesh(new THREE.PlaneGeometry(4000, 3000),
     new THREE.MeshStandardMaterial({ color: 0xd9cfbd, roughness: 0.9 }));
-  desk.position.set(100, 1200, -0.2);
+  desk.position.set(110, 1200, -0.2);
   root.add(desk);
 
   root.add(makeRuler());
@@ -107,8 +112,17 @@ async function loadModel() {
   root.add(matchFlame);
   boomFx = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12),
     new THREE.MeshBasicMaterial({ color: 0xff8a00, transparent: true, opacity: 0, depthWrite: false }));
-  boomFx.position.set(0, 0, 175);
+  boomFx.position.set(0, 0, TOP + 25);
   root.add(boomFx);
+}
+
+function pivotAt(obj, [x, y]) {
+  const g = new THREE.Group();
+  g.position.set(x, y, 0);
+  root.add(g);
+  g.add(obj);
+  obj.position.set(-x, -y, 0);
+  return g;
 }
 
 function addProxy(parent, kind, geom) {
@@ -143,7 +157,7 @@ function makeFlamePart(color, opacity) {
 
 function makeFlame() {
   const g = new THREE.Group();
-  g.position.set(0, 0, 150); // 筒の口
+  g.position.set(0, 0, TOP); // 筒の口
   g.userData.outer = makeFlamePart(0xffae34, 0.85);
   g.userData.inner = makeFlamePart(0x2f7dff, 0.8);
   g.userData.inner.renderOrder = 2;
@@ -173,14 +187,15 @@ function makeRuler() {
   tex.colorSpace = THREE.SRGBColorSpace;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshBasicMaterial({ map: tex }));
   m.rotation.x = Math.PI / 2;     // 手前（-Y）を向ける
-  m.position.set(-36, 12, 145 + H / 2);
+  const RX = -66; // 台にぶつからないよう、左に立てる
+  m.position.set(RX, 0, TOP - 5 + H / 2);
   // 定規を立てるスタンド
   const g = new THREE.Group();
   const metal = new THREE.MeshStandardMaterial({ color: 0x777d86, metalness: 0.6, roughness: 0.4 });
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, 145, 12).rotateX(Math.PI / 2), metal);
-  pole.position.set(-36, 14, 72.5);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(2, 2, TOP - 5, 12).rotateX(Math.PI / 2), metal);
+  pole.position.set(RX, 2.5, (TOP - 5) / 2);
   const foot = new THREE.Mesh(new THREE.CylinderGeometry(14, 14, 4, 24).rotateX(Math.PI / 2), metal);
-  foot.position.set(-36, 14, 2);
+  foot.position.set(RX, 2.5, 2);
   g.add(m, pole, foot);
   return g;
 }
@@ -207,7 +222,8 @@ function placeCamera() {
 // 課題と状態
 // ------------------------------------------------------------
 let ti = 0, key, S, session;
-let valveAngle = 0;
+const MATCH_HOME = [110, -40, 120]; // マッチをすったときの位置
+let valveAngle = 0, cockAngle = 0;
 let smellShown = false;
 let matchHideAt = 0;
 
@@ -216,10 +232,11 @@ function setupTask() {
   S = G.newState(key);
   session = new Session({ studentId: sid, testId: `burner-${key}`, mode: "test" });
   session.log("start", "task", { initial: G.snapshot(S) });
-  valveAngle = S.tap ? -Math.PI / 2 : 0;
+  valveAngle = S.tap ? Math.PI / 2 : 0;
+  cockAngle = S.cock ? Math.PI / 2 : 0;
   smellShown = false;
   matchPivot.visible = false;
-  matchPivot.position.set(95, -30, 110);
+  matchPivot.position.set(MATCH_HOME[0], MATCH_HOME[1], MATCH_HOME[2]);
   view = "full";
   placeCamera();
   renderPanel();
@@ -279,8 +296,8 @@ canvas.addEventListener("pointerdown", (e) => {
   const hits = pick(e).intersectObjects(proxies, false)
     .filter((h) => h.object.userData.kind !== "match" || matchPivot.visible);
   if (!hits.length) return;
-  // マッチと元栓を優先し、2つのねじは手前（先に当たった方）を選ぶ
-  const order = { match: 0, valve: 1, air: 2, gas: 2 };
+  // マッチ・元栓・コックを優先し、2つのねじは手前（先に当たった方）を選ぶ
+  const order = { match: 0, valve: 1, cock: 1, air: 2, gas: 2 };
   hits.sort((a, b) => order[a.object.userData.kind] - order[b.object.userData.kind] || a.distance - b.distance);
   const kind = hits[0].object.userData.kind;
   canvas.setPointerCapture(e.pointerId);
@@ -290,11 +307,11 @@ canvas.addEventListener("pointerdown", (e) => {
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, head);
     const hit = ray.ray.intersectPlane(plane, new THREE.Vector3());
     drag = { kind, id: e.pointerId, plane, offset: head.clone().sub(hit || head) };
-  } else if (kind === "valve") {
+  } else if (kind === "valve" || kind === "cock") {
     drag = { kind, id: e.pointerId, x: e.clientX, y: e.clientY };
   } else {
-    const z = kind === "gas" ? 29 : 42 + S.air * 1.5;
-    drag = { kind, id: e.pointerId, x: e.clientX, acc: 0, rPx: screenRadius(z, kind === "gas" ? 12 : 10.5), blocked: false };
+    const z = kind === "gas" ? GAS_Z : AIR_Z + S.air * 1.5;
+    drag = { kind, id: e.pointerId, x: e.clientX, acc: 0, rPx: screenRadius(z, SCREW_R), blocked: false };
   }
 });
 
@@ -307,7 +324,7 @@ canvas.addEventListener("pointermove", (e) => {
     p.x = THREE.MathUtils.clamp(p.x, -120, 260);
     p.z = THREE.MathUtils.clamp(p.z, 30, 330);
     matchPivot.position.copy(p);
-    const near = Math.hypot(p.x, p.y) < 22 && p.z > 140 && p.z < 178;
+    const near = Math.hypot(p.x, p.y) < 22 && p.z > TOP - 10 && p.z < TOP + 28;
     if (S.match === "lit" && near !== S.near) {
       act("match_move", "match", { near, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) });
     }
@@ -335,8 +352,9 @@ canvas.addEventListener("pointermove", (e) => {
 
 function endDrag(e) {
   if (!drag || e.pointerId !== drag.id) return;
-  if (drag.kind === "valve" && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 12) {
-    act("valve", "main_valve", { open: !S.tap });
+  if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 12) {
+    if (drag.kind === "valve") act("valve", "main_valve", { open: !S.tap });
+    if (drag.kind === "cock") act("cock", "cock", { open: !S.cock });
   }
   drag = null;
 }
@@ -355,10 +373,11 @@ function frame(ms) {
   if (!root || !S) return;
   const t = ms / 1000;
 
-  // 元栓のレバー（開くとゴム管と同じ向き）
-  const target = S.tap ? -Math.PI / 2 : 0;
-  valveAngle += (target - valveAngle) * 0.25;
+  // 元栓のつまみ・コックのレバー（開くと、ガスの通り道と同じ向きになる）
+  valveAngle += ((S.tap ? Math.PI / 2 : 0) - valveAngle) * 0.25;
   valvePivot.rotation.z = valveAngle;
+  cockAngle += ((S.cock ? Math.PI / 2 : 0) - cockAngle) * 0.25;
+  cockPivot.rotation.z = cockAngle;
 
   // バーナーの炎
   flame.visible = S.lit;
@@ -430,7 +449,8 @@ function renderPanel() {
     <p class="instruction">${TEXT[key].instruction}</p>
     <div class="howto"><ul>
       <li>ねじ：ねじの上を<b>左右になぞる</b>と回ります。</li>
-      <li>元栓：赤いレバーを<b>タップ</b>すると、開け閉めできます。</li>
+      <li>元栓（右の机の上）：つまみを<b>タップ</b>すると、開け閉めできます。</li>
+      <li>コック（バーナーの横の黒いレバー）：<b>タップ</b>すると、開け閉めできます。</li>
       <li>マッチ：「マッチをする」を押してから、火のついたマッチを<b>なぞって</b>動かします。</li>
     </ul></div>
     <div class="btns">
@@ -440,7 +460,7 @@ function renderPanel() {
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
   document.getElementById("matchBtn").addEventListener("click", () => {
-    matchPivot.position.set(95, -30, 110);
+    matchPivot.position.set(MATCH_HOME[0], MATCH_HOME[1], MATCH_HOME[2]);
     act("match_strike", "match");
   });
   document.getElementById("holdBtn").addEventListener("click", () => setHold(!S.held));

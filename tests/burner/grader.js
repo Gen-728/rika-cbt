@@ -26,11 +26,11 @@ var BurnerGrader = (function () {
     ignite: {
       title: "火をつけて、炎を調節する",
       // ねじは少し開いた状態から始まる（確かめて閉めるところから見る）
-      initial: { tap: false, gas: 0.3, air: 0.6, lit: false },
+      initial: { tap: false, cock: false, gas: 0.3, air: 0.6, lit: false },
     },
     extinguish: {
       title: "火を消す",
-      initial: { tap: true, gas: 1.0, air: 1.4, lit: true },
+      initial: { tap: true, cock: true, gas: 1.0, air: 1.4, lit: true },
     },
   };
 
@@ -43,9 +43,9 @@ var BurnerGrader = (function () {
   // -----------------------------------------------------------
   // 炎のモデル
   // -----------------------------------------------------------
-  /** バーナーから出るガスの量（0〜1） */
+  /** バーナーから出るガスの量（0〜1）。元栓とコックの両方が開いているときだけ出る */
   function flow(s) {
-    return s.tap ? Math.min(s.gas, GAS_FULL) / GAS_FULL : 0;
+    return s.tap && s.cock ? Math.min(s.gas, GAS_FULL) / GAS_FULL : 0;
   }
   /** ガスに対する空気の割合 */
   function airRatio(s) {
@@ -71,7 +71,7 @@ var BurnerGrader = (function () {
   function newState(key) {
     const init = TASKS[key].initial;
     return {
-      key: key, tap: init.tap, gas: init.gas, air: init.air, lit: init.lit,
+      key: key, tap: init.tap, cock: init.cock, gas: init.gas, air: init.air, lit: init.lit,
       held: false, match: "none", near: false,
       t: 0, unburntStart: null, unburntTotal: 0, boom: false, problems: [],
       track: newTrack(key, init),
@@ -81,13 +81,17 @@ var BurnerGrader = (function () {
   // 採点に使う記録
   function newTrack(key, init) {
     return {
-      tapOpenedWithScrewsClosed: null, // 最初に元栓を開けたとき、両方のねじが閉まっていたか
-      gasOpenedBeforeTap: false,       // 元栓が閉じたままガス調節ねじを開けたか
+      screwsClosedAtOpen: null,        // 最初に元栓かコックを開けたとき、両方のねじが閉まっていたか
+      tapOpened: false, cockOpened: false,
+      cockOpenedBeforeTap: false,      // 元栓が閉じたままコックを開けたか
+      gasOpenedBeforeSupply: false,    // 元栓かコックが閉じたままガス調節ねじを開けたか
       flowStarts: 0, flowStartsLit: 0, // ガスが出始めた回数と、そのとき火がついた回数
       airOpenHeld: 0, airOpenUnheld: 0,// 火がついているときに空気調節ねじを開けた回数（押さえあり／なし）
       gasClosedBeforeAir: false,       // 空気調節ねじが開いたままガス調節ねじを閉めたか
       gasClosed: 0,                    // ガス調節ねじを閉める向きに回した回数
-      tapClosedWithGasOpen: false,     // ガス調節ねじが開いたまま元栓を閉めたか
+      cockClosedWithGasOpen: false,    // ガス調節ねじが開いたままコックを閉めたか
+      cockClosed: 0,
+      tapClosedWithCockOpen: false,    // コックが開いたまま元栓を閉めたか
       tapClosed: 0,
     };
   }
@@ -143,7 +147,7 @@ var BurnerGrader = (function () {
         }
         const delta = round(to - from);
         if (target === "gas") {
-          if (delta > 0 && s.gas === 0 && !s.tap) tr.gasOpenedBeforeTap = true;
+          if (delta > 0 && s.gas === 0 && !(s.tap && s.cock)) tr.gasOpenedBeforeSupply = true;
           if (delta < 0) {
             tr.gasClosed++;
             if (s.air > 0) tr.gasClosedBeforeAir = true;
@@ -164,16 +168,31 @@ var BurnerGrader = (function () {
         }
         break;
       }
-      case "valve": {
+      case "valve": { // 元栓
         const open = !!ev.open;
-        if (open && !s.tap && tr.tapOpenedWithScrewsClosed == null) {
-          tr.tapOpenedWithScrewsClosed = s.gas === 0 && s.air === 0;
+        if (open && !s.tap) {
+          if (tr.screwsClosedAtOpen == null) tr.screwsClosedAtOpen = s.gas === 0 && s.air === 0;
+          tr.tapOpened = true;
         }
         if (!open && s.tap) {
           tr.tapClosed++;
-          if (s.gas > 0) tr.tapClosedWithGasOpen = true;
+          if (s.cock) tr.tapClosedWithCockOpen = true;
         }
         s.tap = open;
+        break;
+      }
+      case "cock": { // バーナーのコック
+        const open = !!ev.open;
+        if (open && !s.cock) {
+          if (tr.screwsClosedAtOpen == null) tr.screwsClosedAtOpen = s.gas === 0 && s.air === 0;
+          if (!s.tap) tr.cockOpenedBeforeTap = true;
+          tr.cockOpened = true;
+        }
+        if (!open && s.cock) {
+          tr.cockClosed++;
+          if (s.gas > 0) tr.cockClosedWithGasOpen = true;
+        }
+        s.cock = open;
         break;
       }
       case "hold": s.held = !!ev.on; break;
@@ -208,9 +227,9 @@ var BurnerGrader = (function () {
     if (key === "ignite") {
       const h = flameHeight(s);
       return [
-        C("closed_first", "元栓を開ける前に、2つのねじを閉めた", tr.tapOpenedWithScrewsClosed === true),
-        C("tap_then_gas", "元栓を開けてから、ガス調節ねじを開けた",
-          tr.tapOpenedWithScrewsClosed !== null && !tr.gasOpenedBeforeTap),
+        C("closed_first", "元栓とコックを開ける前に、2つのねじが閉まっているか確かめた", tr.screwsClosedAtOpen === true),
+        C("open_order", "元栓 → コック → ガス調節ねじ の順に開けた",
+          tr.tapOpened && tr.cockOpened && !tr.cockOpenedBeforeTap && !tr.gasOpenedBeforeSupply),
         C("match_first", "マッチの火を近づけてから、ガスを出した",
           tr.flowStarts > 0 && tr.flowStartsLit === tr.flowStarts),
         C("no_unburnt", "火のついていないガスを出しつづけなかった",
@@ -225,9 +244,10 @@ var BurnerGrader = (function () {
       return [
         C("air_first", "空気調節ねじを閉めてから、ガス調節ねじを閉めた",
           tr.gasClosed > 0 && !tr.gasClosedBeforeAir),
-        C("gas_then_tap", "ガス調節ねじを閉めてから、元栓を閉めた",
-          tr.tapClosed > 0 && !tr.tapClosedWithGasOpen),
-        C("all_closed", "最後に、2つのねじと元栓がすべて閉まっている", !s.tap && s.gas === 0 && s.air === 0),
+        C("close_order", "ガス調節ねじ → コック → 元栓 の順に閉めた",
+          tr.cockClosed > 0 && tr.tapClosed > 0 && !tr.cockClosedWithGasOpen && !tr.tapClosedWithCockOpen),
+        C("all_closed", "最後に、2つのねじ・コック・元栓がすべて閉まっている",
+          !s.tap && !s.cock && s.gas === 0 && s.air === 0),
         C("no_unburnt", "火のついていないガスを出しつづけなかった", s.unburntTotal < UNBURNT_LIMIT),
       ];
     }
@@ -242,7 +262,7 @@ var BurnerGrader = (function () {
 
   /** 提出時に記録する、端末側の最後の状態 */
   function snapshot(s) {
-    return { tap: s.tap, gas: s.gas, air: s.air, lit: s.lit, height: flameHeight(s), kind: s.lit ? flameKind(s) : "none" };
+    return { tap: s.tap, cock: s.cock, gas: s.gas, air: s.air, lit: s.lit, height: flameHeight(s), kind: s.lit ? flameKind(s) : "none" };
   }
 
   // -----------------------------------------------------------
@@ -271,7 +291,7 @@ var BurnerGrader = (function () {
 
     const fin = submit.state || {};
     const snap = snapshot(s);
-    if (fin.tap !== snap.tap || Number(fin.gas) !== snap.gas || Number(fin.air) !== snap.air || fin.lit !== snap.lit) {
+    if (fin.tap !== snap.tap || fin.cock !== snap.cock || Number(fin.gas) !== snap.gas || Number(fin.air) !== snap.air || fin.lit !== snap.lit) {
       flags.push("ログと提出時の状態が一致しない");
     }
 
