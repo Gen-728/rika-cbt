@@ -155,16 +155,10 @@ var BurnerGrader = (function () {
           s.gas = clamp(to);
         } else {
           if (delta > 0 && s.lit) { if (s.held) tr.airOpenHeld++; else tr.airOpenUnheld++; }
+          // 空気調節ねじだけを回しても、ガス調節ねじは回らない（2つのねじの間が開く）。
+          // s.air は「ガス調節ねじに対して、空気調節ねじをどれだけ開けたか」なので、
+          // ガス調節ねじを回したとき（空気調節ねじもいっしょに回る）には変わらない。
           s.air = clamp(to);
-          // ガス調節ねじを押さえていないと、いっしょに回ってしまう
-          if (!s.held) {
-            const g = clamp(s.gas + delta);
-            if (g !== s.gas) {
-              if (delta < 0) { tr.gasClosed++; if (s.air > 0) tr.gasClosedBeforeAir = true; }
-              s.gas = g;
-              out.push({ action: "co_rotate", target: "gas", to: g });
-            }
-          }
         }
         break;
       }

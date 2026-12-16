@@ -51,13 +51,15 @@ const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 10);
 
 let root;          // モデル全体（この中は mm・Z軸が上）
 const P = {};      // 名前で探した部品
-let valvePivot, cockPivot, matchPivot, turnArrow = {}, screwMats = {}, shown = {}, flame, matchFlame, boomFx;
+let valvePivot, cockPivot, matchPivot, screwMats = {}, shown = {}, flame, matchFlame, boomFx;
 const proxies = []; // 指で触りやすくするための、見えない当たり判定
 
 // モデルの寸法（mm）
 const TOP = 165;                 // 筒の口の高さ。炎はここから出る
 const GAS_Z = 54, AIR_Z = 63;    // ガス調節ねじ・空気調節ねじの中心の高さ
 const SCREW_R = 14.5;            // 2つのねじの半径
+const AIR_REST = -0.9;           // 空気調節ねじを閉めきったとき、ガス調節ねじに接するように下げる量
+const GAP_PER_TURN = 2.5;        // 空気調節ねじを1回転開けたときに開く、2つのねじのすき間
 const VALVE_AXIS = [250, 0];     // 元栓のつまみの軸
 const COCK_AXIS = [30, 0];       // コックのレバーの軸
 
@@ -96,8 +98,6 @@ async function loadModel() {
     P[`${k}_screw`].traverse((o) => {
       if (o.isMesh) { o.material = o.material.clone(); screwMats[k].push(o.material); }
     });
-    turnArrow[k] = makeTurnArrow(k === "gas" ? 0xe53935 : 0x1e88e5);
-    root.add(turnArrow[k]);
   }
 
   addProxy(P.gas_screw, "gas", new THREE.CylinderGeometry(18, 18, 9, 24).rotateX(Math.PI / 2).translate(0, 0, GAS_Z));
@@ -122,32 +122,6 @@ async function loadModel() {
     new THREE.MeshBasicMaterial({ color: 0xff8a00, transparent: true, opacity: 0, depthWrite: false }));
   boomFx.position.set(0, 0, TOP + 25);
   root.add(boomFx);
-}
-
-// ねじを回している間だけ出す、回った向きを示す矢印（上から見て反時計回りの形）
-function makeTurnArrow(color) {
-  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
-  const R = 22, sweep = 3.4, a0 = -Math.PI / 2 - sweep / 2; // 手前を中心にした弧
-  const g = new THREE.Group();
-  const arc = new THREE.Mesh(new THREE.TorusGeometry(R, 1.4, 8, 48, sweep), mat);
-  arc.rotation.z = a0;
-  const a1 = a0 + sweep;
-  const head = new THREE.Mesh(new THREE.ConeGeometry(3.6, 8, 16), mat);
-  head.position.set(R * Math.cos(a1), R * Math.sin(a1), 0);
-  head.rotation.z = a1; // 円すいの先を、弧の進む向きに向ける
-  g.add(arc, head);
-  g.renderOrder = 3;
-  g.visible = false;
-  g.userData.until = 0;
-  return g;
-}
-
-/** ねじが回ったことを矢印で示す（dir: +1 開く向き、-1 閉める向き） */
-function showTurn(kind, dir) {
-  const a = turnArrow[kind];
-  a.scale.x = dir > 0 ? 1 : -1; // 左右を反転させると、矢印の回る向きが逆になる
-  a.userData.until = performance.now() + 700;
-  a.visible = true;
 }
 
 function pivotAt(obj, [x, y]) {
@@ -266,8 +240,7 @@ function setupTask() {
   S = G.newState(key);
   session = new Session({ studentId: sid, testId: `burner-${key}`, mode: "test" });
   session.log("start", "task", { initial: G.snapshot(S) });
-  shown = { gas: S.gas, air: S.air, last: { gas: S.gas, air: S.air } };
-  for (const k in turnArrow) turnArrow[k].userData.until = 0;
+  shown = { gas: S.gas, air: S.air };
   valveAngle = S.tap ? Math.PI / 2 : 0;
   cockAngle = S.cock ? Math.PI / 2 : 0;
   smellShown = false;
@@ -296,11 +269,6 @@ const now = () => (performance.now() - session.startedAt) / 1000;
 
 function updateVisual() {
   // ねじの回転は描画ループで少しずつ追いかける（回っている様子が見えるように）
-  for (const k of ["gas", "air"]) {
-    if (shown[k] == null) shown[k] = S[k];
-    else if (S[k] !== shown.last?.[k]) showTurn(k, S[k] > shown.last[k] ? 1 : -1);
-  }
-  shown.last = { gas: S.gas, air: S.air };
   paintScrews();
   holdMark.hidden = !S.held;
   if (S.match === "lit") { matchPivot.visible = true; matchHideAt = 0; }
@@ -357,7 +325,7 @@ canvas.addEventListener("pointerdown", (e) => {
   } else if (kind === "valve" || kind === "cock") {
     drag = { kind, id: e.pointerId, x: e.clientX, y: e.clientY };
   } else {
-    const z = kind === "gas" ? GAS_Z : AIR_Z + S.air * 1.5;
+    const z = kind === "gas" ? GAS_Z : AIR_Z + AIR_REST + S.air * GAP_PER_TURN;
     drag = { kind, id: e.pointerId, x: e.clientX, acc: 0, rPx: screenRadius(z, SCREW_R), blocked: false };
     paintScrews();
   }
@@ -428,19 +396,16 @@ function frame(ms) {
   cockAngle += ((S.cock ? Math.PI / 2 : 0) - cockAngle) * 0.25;
   cockPivot.rotation.z = cockAngle;
 
-  // ねじ（目標の角度まで少しずつ回す）と、回った向きの矢印
+  // ねじ（目標の角度まで少しずつ回す）
+  // 空気調節ねじはガス調節ねじにはまっているので、ガス調節ねじを回すといっしょに回る。
+  // 空気調節ねじだけを回すと、空気調節ねじが上がり、2つのねじの間にすき間が開く。
   for (const k of ["gas", "air"]) {
     shown[k] += (S[k] - shown[k]) * 0.3;
     if (Math.abs(S[k] - shown[k]) < 0.001) shown[k] = S[k];
-    const obj = P[`${k}_screw`];
-    obj.rotation.z = shown[k] * Math.PI * 2;
-    if (k === "air") obj.position.z = shown[k] * 1.5; // 開けると少し上がり、すき間から空気が入る
-    const a = turnArrow[k];
-    a.position.set(0, 0, (k === "gas" ? GAS_Z : AIR_Z + shown.air * 1.5));
-    const left = (a.userData.until - performance.now()) / 700;
-    a.visible = left > 0;
-    if (a.visible) a.children[0].material.opacity = 0.9 * Math.min(1, left * 2.5);
   }
+  P.gas_screw.rotation.z = shown.gas * Math.PI * 2;
+  P.air_screw.rotation.z = (shown.gas + shown.air) * Math.PI * 2;
+  P.air_screw.position.z = AIR_REST + shown.air * GAP_PER_TURN;
 
   // バーナーの炎
   flame.visible = S.lit;
