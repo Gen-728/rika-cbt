@@ -239,7 +239,9 @@ function setupTask() {
   key = taskKeys[ti];
   S = G.newState(key);
   session = new Session({ studentId: sid, testId: `burner-${key}`, mode: "test" });
-  session.log("start", "task", { initial: G.snapshot(S) });
+  // input：タッチ（指で押さえる）か、マウス（押さえるボタン）か
+  session.log("start", "task", { initial: G.snapshot(S), input: TOUCH ? "touch" : "mouse" });
+  drags.clear();
   shown = { gas: S.gas, air: S.air };
   valveAngle = S.tap ? Math.PI / 2 : 0;
   cockAngle = S.cock ? Math.PI / 2 : 0;
@@ -281,17 +283,31 @@ function updateVisual() {
 
 // ------------------------------------------------------------
 // 指（マウス）の操作
+//
+// タブレットでは何本もの指を同時に使える。ガス調節ねじに指を置いている間は
+// 「押さえている」ことになり、そのまま別の指で空気調節ねじを回せる。
+// マウスでは2か所を同時に触れないので、代わりに「押さえる」ボタンを出す。
 // ------------------------------------------------------------
+const TOUCH = navigator.maxTouchPoints > 0;
+const drags = new Map(); // pointerId → そのポインタの操作
+const isFinger = (e) => e.pointerType === "touch" || e.pointerType === "pen";
+
 /** ねじの光り方：押さえているガス調節ねじは黄色、指で回しているねじは水色 */
 function paintScrews() {
+  const moving = new Set([...drags.values()].map((d) => d.kind));
   for (const k of ["gas", "air"]) {
-    const hex = k === "gas" && S.held ? 0x5a4200 : drag && drag.kind === k ? 0x1d4f6e : 0x000000;
+    const hex = k === "gas" && S.held ? 0x5a4200 : moving.has(k) ? 0x1d4f6e : 0x000000;
     for (const m of screwMats[k]) m.emissive?.setHex(hex);
   }
 }
 
+/** 指がガス調節ねじに触れているかどうかで、押さえている状態を変える */
+function updateFingerHold() {
+  const on = [...drags.values()].some((d) => d.kind === "gas" && d.finger);
+  if (on !== S.held) act("hold", "gas_screw", { on, by: "finger" });
+}
+
 const ray = new THREE.Raycaster();
-let drag = null;
 
 function pick(e) {
   const r = canvas.getBoundingClientRect();
@@ -307,36 +323,42 @@ function screenRadius(zMm, rMm) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!root || drag) return;
+  if (!root || !S || drags.has(e.pointerId)) return;
+  const busy = new Set([...drags.values()].map((d) => d.kind));
   const hits = pick(e).intersectObjects(proxies, false)
-    .filter((h) => h.object.userData.kind !== "match" || matchPivot.visible);
+    .filter((h) => h.object.userData.kind !== "match" || matchPivot.visible)
+    .filter((h) => !busy.has(h.object.userData.kind)); // ほかの指で操作中の部品は選ばない
   if (!hits.length) return;
   // マッチ・元栓・コックを優先し、2つのねじは手前（先に当たった方）を選ぶ
   const order = { match: 0, valve: 1, cock: 1, air: 2, gas: 2 };
   hits.sort((a, b) => order[a.object.userData.kind] - order[b.object.userData.kind] || a.distance - b.distance);
   const kind = hits[0].object.userData.kind;
-  canvas.setPointerCapture(e.pointerId);
+  try { canvas.setPointerCapture(e.pointerId); } catch { /* 取り込めなくても操作は続ける */ }
+  let d;
   if (kind === "match") {
     const head = matchPivot.getWorldPosition(new THREE.Vector3());
     const normal = camera.getWorldDirection(new THREE.Vector3());
     const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, head);
     const hit = ray.ray.intersectPlane(plane, new THREE.Vector3());
-    drag = { kind, id: e.pointerId, plane, offset: head.clone().sub(hit || head) };
+    d = { kind, plane, offset: head.clone().sub(hit || head) };
   } else if (kind === "valve" || kind === "cock") {
-    drag = { kind, id: e.pointerId, x: e.clientX, y: e.clientY };
+    d = { kind, x: e.clientX, y: e.clientY };
   } else {
     const z = kind === "gas" ? GAS_Z : AIR_Z + AIR_REST + S.air * GAP_PER_TURN;
-    drag = { kind, id: e.pointerId, x: e.clientX, acc: 0, rPx: screenRadius(z, SCREW_R), blocked: false };
-    paintScrews();
+    d = { kind, x: e.clientX, acc: 0, rPx: screenRadius(z, SCREW_R), blocked: false, finger: isFinger(e) };
   }
+  drags.set(e.pointerId, d);
+  if (kind === "gas" && d.finger) updateFingerHold();
+  paintScrews();
 });
 
 canvas.addEventListener("pointermove", (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
-  if (drag.kind === "match") {
-    const hit = pick(e).ray.intersectPlane(drag.plane, new THREE.Vector3());
+  const d = drags.get(e.pointerId);
+  if (!d || !S) return;
+  if (d.kind === "match") {
+    const hit = pick(e).ray.intersectPlane(d.plane, new THREE.Vector3());
     if (!hit) return;
-    const p = root.worldToLocal(hit.add(drag.offset));
+    const p = root.worldToLocal(hit.add(d.offset));
     p.x = THREE.MathUtils.clamp(p.x, -120, 260);
     p.z = THREE.MathUtils.clamp(p.z, 30, 330);
     matchPivot.position.copy(p);
@@ -344,42 +366,45 @@ canvas.addEventListener("pointermove", (e) => {
     if (S.match === "lit" && near !== S.near) {
       act("match_move", "match", { near, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) });
     }
-  } else if (drag.kind === "gas" || drag.kind === "air") {
-    drag.acc += (e.clientX - drag.x) / (2 * Math.PI * drag.rPx);
-    drag.x = e.clientX;
-    while (Math.abs(drag.acc) >= G.STEP) {
-      const dir = Math.sign(drag.acc);
-      const from = S[drag.kind];
+  } else if (d.kind === "gas" || d.kind === "air") {
+    d.acc += (e.clientX - d.x) / (2 * Math.PI * d.rPx);
+    d.x = e.clientX;
+    while (Math.abs(d.acc) >= G.STEP) {
+      const dir = Math.sign(d.acc);
+      const from = S[d.kind];
       const to = Math.round((from + dir * G.STEP) * 100) / 100;
       if (to < 0 || to > G.MAX_TURNS + 1e-9) {
         // これ以上は回らない（閉まりきっている／開ききっている）
-        if (!drag.blocked) {
-          session.log("rotate_blocked", drag.kind, { dir: dir > 0 ? "open" : "close", derived: true });
-          drag.blocked = true;
+        if (!d.blocked) {
+          session.log("rotate_blocked", d.kind, { dir: dir > 0 ? "open" : "close", derived: true });
+          d.blocked = true;
         }
-        drag.acc = 0;
+        d.acc = 0;
         break;
       }
-      act("rotate", drag.kind, { from, to });
-      drag.acc -= dir * G.STEP;
+      act("rotate", d.kind, { from, to });
+      d.acc -= dir * G.STEP;
     }
   }
 });
 
 function endDrag(e) {
-  if (!drag || e.pointerId !== drag.id) return;
-  if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 12) {
-    if (drag.kind === "valve") act("valve", "main_valve", { open: !S.tap });
-    if (drag.kind === "cock") act("cock", "cock", { open: !S.cock });
+  const d = drags.get(e.pointerId);
+  if (!d) return;
+  drags.delete(e.pointerId);
+  if (!S) return;
+  if ((d.kind === "valve" || d.kind === "cock") && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 12) {
+    if (d.kind === "valve") act("valve", "main_valve", { open: !S.tap });
+    if (d.kind === "cock") act("cock", "cock", { open: !S.cock });
   }
-  drag = null;
+  if (d.kind === "gas" && d.finger) updateFingerHold();
   paintScrews();
 }
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
 
 function setHold(on) {
-  act("hold", "gas_screw", { on });
+  act("hold", "gas_screw", { on, by: "button" });
 }
 
 // ------------------------------------------------------------
@@ -476,14 +501,16 @@ function renderPanel() {
     <h2>${task.title}</h2>
     <p class="instruction">${TEXT[key].instruction}</p>
     <div class="howto"><ul>
-      <li>ねじ：ねじの上を<b>左右になぞる</b>と回ります。</li>
+      <li>ねじ：ねじの上を<b>左右になぞる</b>と回ります。${TOUCH
+        ? "ねじに指を<b>置いたまま</b>にすると、そのねじを押さえたことになります（別の指で、ほかの部分を操作できます）。"
+        : ""}</li>
       <li>元栓（右の机の上）：つまみを<b>タップ</b>すると、開け閉めできます。</li>
       <li>コック（バーナーの横の黒いレバー）：<b>タップ</b>すると、開け閉めできます。</li>
       <li>マッチ：「マッチをする」を押してから、火のついたマッチを<b>なぞって</b>動かします。</li>
     </ul></div>
     <div class="btns">
       <button type="button" id="matchBtn">マッチをする</button>
-      <button type="button" id="holdBtn">ガス調節ねじを押さえる</button>
+      ${TOUCH ? "" : `<button type="button" id="holdBtn">ガス調節ねじを押さえる</button>`}
       <button type="button" id="viewBtn">ねじを近くで見る</button>
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
@@ -491,7 +518,8 @@ function renderPanel() {
     matchPivot.position.set(MATCH_HOME[0], MATCH_HOME[1], MATCH_HOME[2]);
     act("match_strike", "match");
   });
-  document.getElementById("holdBtn").addEventListener("click", () => setHold(!S.held));
+  // マウスで操作するとき（タッチパネルのないパソコン）だけ、押さえるボタンを使う
+  document.getElementById("holdBtn")?.addEventListener("click", () => setHold(!S.held));
   const vb = document.getElementById("viewBtn");
   vb.addEventListener("click", () => {
     view = view === "full" ? "near" : "full";
@@ -507,7 +535,7 @@ async function submit() {
   const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
     [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
   if (i !== 1) return;
-  drag = null;
+  drags.clear();
   session.log("submit", "task", { state: G.snapshot(S) });
   const criteria = G.grade(key, session.events);
   const score = criteria.filter((c) => c.passed).length;
