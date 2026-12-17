@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>顕微鏡</title>
+  <link rel="stylesheet" href="../../css/base.css">
+  <link rel="stylesheet" href="../circuit/circuit.css">
+  <link rel="stylesheet" href="microscope.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="cbt">
+    <header class="bar">
+      <span id="taskNo"></span>
+      <span id="who"></span>
+    </header>
+
+    <div class="work">
+      <aside id="panel"></aside>
+      <div id="stage">
+        <canvas id="view" aria-label="顕微鏡"></canvas>
+        <div id="loading">3Dモデルを読み込んでいます…</div>
+        <div id="eye" hidden>
+          <canvas id="eyeView" aria-label="接眼レンズから見たようす"></canvas>
+          <div id="eyeCtrls">
+            <div class="ctrl"><div class="drum" id="knobDrum"></div><span>調節ねじ</span></div>
+            <div class="ctrl"><div class="drum mirror" id="mirrorDrum"></div><span>反射鏡</span></div>
+            <div class="ctrl"><button type="button" id="diaBtn">しぼりを回す</button></div>
+          </div>
+        </div>
+        <div id="pad" hidden>
+          <canvas id="padView"></canvas>
+          <span>プレパラートを動かす（枠の中をなぞる）</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="modal" hidden></div>
+
+  <script src="grader.js"></script>
+  <script type="module" src="microscope.js"></script>
+</body>
+</html>
