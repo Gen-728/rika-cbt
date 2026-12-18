@@ -10,21 +10,23 @@ GitHub に公開されるのはアプリの画面（コード）だけで、生�
 1. https://sheets.new を開き、新しいスプレッドシートを作る（名前の例：「理科CBT 結果 2026」）。
 2. メニューの **拡張機能 → Apps Script** を開く。
 
-## 2. スクリプトを貼り付ける（ファイルは4つ）
+## 2. スクリプトを貼り付ける（ファイルは5つ）
 | Apps Script のファイル名 | 貼り付ける中身 |
 |---|---|
 | `コード.gs`（最初からあるもの） | [`gas/Code.gs`](https://github.com/Gen-728/rika-cbt/blob/main/gas/Code.gs) |
 | `Grader.gs`（新しく追加） | [`tests/circuit/grader.js`](https://github.com/Gen-728/rika-cbt/blob/main/tests/circuit/grader.js) |
 | `BurnerGrader.gs`（新しく追加） | [`tests/burner/grader.js`](https://github.com/Gen-728/rika-cbt/blob/main/tests/burner/grader.js) |
 | `MicroscopeGrader.gs`（新しく追加） | [`tests/microscope/grader.js`](https://github.com/Gen-728/rika-cbt/blob/main/tests/microscope/grader.js) |
+| `FiltrationGrader.gs`（新しく追加） | [`tests/filtration/grader.js`](https://github.com/Gen-728/rika-cbt/blob/main/tests/filtration/grader.js) |
 
 1. `コード.gs` の中身をすべて消し、`gas/Code.gs` を GitHub の右上の **コピーボタン（Copy raw file）** でコピーして貼り付ける。
 2. 左の「ファイル」の **＋ → スクリプト** を押し、名前を `Grader` にする。中身をすべて消し、`tests/circuit/grader.js` をコピーして貼り付ける。
 3. 同じように **＋ → スクリプト** で `BurnerGrader` を作り、`tests/burner/grader.js` を貼り付ける。
 4. 同じように `MicroscopeGrader` を作り、`tests/microscope/grader.js` を貼り付ける。
-5. **💾（プロジェクトを保存）** を押す。
+5. 同じように `FiltrationGrader` を作り、`tests/filtration/grader.js` を貼り付ける。
+6. **💾（プロジェクトを保存）** を押す。
 
-`Grader.gs`（電気回路）・`BurnerGrader.gs`（ガスバーナー）・`MicroscopeGrader.gs`（顕微鏡）は、生徒の端末から届いた得点を使わずに、サーバー側で採点し直すためのものです。
+`Grader.gs`（電気回路）・`BurnerGrader.gs`（ガスバーナー）・`MicroscopeGrader.gs`（顕微鏡）・`FiltrationGrader.gs`（ろ過）は、生徒の端末から届いた得点を使わずに、サーバー側で採点し直すためのものです。
 
 ## 3. 先生用キーを設定する
 結果の一覧を読み出すときに使う合言葉です。**GitHub には書かないでください。**
@@ -72,7 +74,7 @@ GitHub に公開されるのはアプリの画面（コード）だけで、生�
 | 端末の得点(○)と不一致 | 端末で得点が書き換えられた疑い |
 | ログと提出した回路が一致しない | 送信データが書き換えられた疑い（得点はログから再現した回路で付けています） |
 | 器具の構成が課題と違う／電池の電圧が不自然 | 送信データが書き換えられた疑い（電気回路） |
-| ログの操作が不自然／ログと提出時の状態が一致しない | 送信データが書き換えられた疑い（ガスバーナー・顕微鏡） |
+| ログの操作が不自然／ログと提出時の状態が一致しない | 送信データが書き換えられた疑い（ガスバーナー・顕微鏡・ろ過） |
 | 所要時間が極端に短い／ログの時刻が不自然 | 操作をせずにデータだけ送った疑い |
 | 同じ番号で2回目以降の提出 | やり直し、または他の生徒の番号を使った疑い |
 
@@ -86,7 +88,7 @@ GitHub に公開されるのはアプリの画面（コード）だけで、生�
 - 氏名は保存しません。
 
 ## スクリプトを更新するとき
-1. `コード.gs`・`Grader.gs`・`BurnerGrader.gs`・`MicroscopeGrader.gs` の中身を GitHub の最新版に貼り替えて保存する。
+1. `コード.gs`・`Grader.gs`・`BurnerGrader.gs`・`MicroscopeGrader.gs`・`FiltrationGrader.gs` の中身を GitHub の最新版に貼り替えて保存する（まだないファイルは＋→スクリプトで追加する）。
 2. **デプロイ → デプロイを管理 → ✏（編集）→ バージョン：新バージョン → デプロイ**（URL は変わりません）。
 
 アプリ（GitHub Pages）を更新したときは、ブラウザに古いファイルが最大10分ほど残ることがあります。**テストの直前には更新しない**でください。

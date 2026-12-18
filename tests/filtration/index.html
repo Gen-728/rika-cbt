@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>ろ過</title>
+  <link rel="stylesheet" href="../../css/base.css">
+  <link rel="stylesheet" href="../circuit/circuit.css">
+  <link rel="stylesheet" href="filtration.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="cbt">
+    <header class="bar">
+      <span id="taskNo"></span>
+      <span id="who"></span>
+    </header>
+
+    <div class="work">
+      <aside id="panel"></aside>
+      <div id="stage">
+        <canvas id="view" aria-label="ろ過の器具"></canvas>
+        <div id="loading">3Dモデルを読み込んでいます…</div>
+        <div id="amount"></div>
+        <div id="fold" hidden>
+          <div class="fold-card">
+            <p id="foldMsg"></p>
+            <canvas id="foldView" aria-label="ろ紙"></canvas>
+            <div class="fold-btns">
+              <button type="button" id="foldClose">とじる</button>
+              <button type="button" id="foldInsert" class="primary">円すい形に開いて、ろうとに入れる</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="modal" hidden></div>
+
+  <script src="grader.js"></script>
+  <script type="module" src="filtration.js"></script>
+</body>
+</html>
