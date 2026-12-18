@@ -59,7 +59,8 @@ const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 10);
 let root;
 const P = {};
 let funnelGroup, recvGroup, rodGroup, srcGroup;
-let funLiquid, filtrate, srcLiquid, pourStream, dripStream, squirt;
+let funLiquid, filtrate, srcLiquid, pourStream, dripStream, washGroup, washBody;
+const squirt = [];
 const proxies = [];
 const paperMats = [];
 const creases = [];
@@ -67,7 +68,12 @@ const srcClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
 
 const NAMES = ["stand", "funnel", "paper_cone", "paper_fold", "paper_flat", "beaker_recv", "beaker_src", "rod", "washbottle", "wash_cap"];
 const SPOUT = [97.5, -25, 89];             // 注ぐビーカーの口（モデルの座標）
-const HAND = new THREE.Vector3(55, -10, 255); // ガラス棒を持つ手のあたり
+const ROD_TOP_R = 48, ROD_TOP_Z = 262;     // ガラス棒の上の方（先と同じ側に、少し外へ傾けて持つ）
+const NOZZLE = new THREE.Vector3(28, 0, 147.5);       // 洗浄びんのノズルの先（びんの底の中心から）
+const NOZZLE_DIR = new THREE.Vector3(1, 0, -0.55).normalize();
+const WASH_HOME = new THREE.Vector3(-135, -45, 0);
+const WASH_TILT = 20;                                  // 水をかけるときのびんの傾き
+const WASH_MS = [500, 1700, 2200];                     // 持ち上げる／水をかける／もどす（ミリ秒）
 const PAPER_APEX = 136.5;
 const PAPER_H = 47.6;
 const TAN30 = Math.tan(30 * RAD);
@@ -75,7 +81,7 @@ const SRC_R = 31.5;
 
 const VIEWS = {
   full: { label: "全体", target: [10, -10, 105], dir: [0.12, -1, 0.42], half: [215, 125] },
-  top: { label: "ろうとの中", target: [0, 0, 165], dir: [0.08, -0.6, 1], half: [50, 42] },
+  top: { label: "ろうとの中", target: [0, 0, 172], dir: [0.06, -0.38, 1], half: [46, 40] },
   stem: { label: "ろうとのあし", target: [0, 0, 70], dir: [0.25, -1, 0.35], half: [70, 58] },
 };
 let view = "full";
@@ -151,12 +157,24 @@ async function loadModel() {
   const mud = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, transparent: true, opacity: 0.85 });
   pourStream = beam(mud);
   dripStream = beam(new THREE.MeshStandardMaterial({ color: 0xb9d6e0, transparent: true, opacity: 0.8 }));
-  squirt = beam(new THREE.MeshStandardMaterial({ color: 0x9fd3ff, transparent: true, opacity: 0.8 }));
+  const water = new THREE.MeshStandardMaterial({ color: 0x8cc8f0, transparent: true, opacity: 0.85, roughness: 0.1 });
+  for (let i = 0; i < 14; i++) squirt.push(beam(water));
+
+  // 洗浄びん（底の中心が原点。持ち上げて傾け、水をかける）
+  washGroup = new THREE.Group();
+  root.add(washGroup);
+  washBody = new THREE.Group(); // びんをにぎってへこませるため
+  washGroup.add(washBody);
+  washBody.add(P.washbottle);
+  washGroup.add(P.wash_cap);
+  P.washbottle.position.set(-WASH_HOME.x, -WASH_HOME.y, 0);
+  P.wash_cap.position.set(-WASH_HOME.x, -WASH_HOME.y, 0);
+  washGroup.position.copy(WASH_HOME);
 
   // 指で触りやすくするための、見えない当たり判定
   addProxy(rodGroup, "rod", new THREE.CylinderGeometry(9, 9, 200).rotateZ(-Math.PI / 2).translate(100, 0, 0));
   addProxy(srcGroup, "src", new THREE.CylinderGeometry(38, 38, 94).rotateX(Math.PI / 2).translate(130 - SPOUT[0], 0, 45 - SPOUT[2]));
-  addProxy(root, "wash", new THREE.CylinderGeometry(31, 31, 175).rotateX(Math.PI / 2).translate(-130, -45, 85));
+  addProxy(washGroup, "wash", new THREE.CylinderGeometry(31, 31, 175).rotateX(Math.PI / 2).translate(5, 0, 85));
   addProxy(root, "paper_flat", new THREE.CylinderGeometry(56, 56, 8).rotateX(Math.PI / 2).translate(-125, 45, 2));
   addProxy(recvGroup, "recv", new THREE.CylinderGeometry(37, 37, 92).rotateX(Math.PI / 2).translate(0, 0, 60));
   addProxy(root, "funnel", new THREE.CylinderGeometry(42, 42, 48).rotateX(Math.PI / 2).translate(0, 0, 178));
@@ -217,7 +235,7 @@ function placeCamera() {
 let ti = 0, key, S, session;
 const pv = { phi: 0, ox: 0, oy: 0, theta: 0, tilt: 0 }; // 指で動かしている途中の値
 const toasted = new Set();
-let squirtUntil = 0;
+let washStart = -1e9; // 洗浄びんで水をかけ始めた時刻
 
 function setupTask() {
   key = taskKeys[ti];
@@ -227,6 +245,7 @@ function setupTask() {
   Object.assign(pv, { phi: S.phi, ox: S.ox, oy: S.oy, theta: S.theta, tilt: S.tilt });
   toasted.clear();
   drags.clear();
+  washStart = -1e9;
   view = "full";
   foldEl.hidden = true;
   placeCamera();
@@ -335,9 +354,16 @@ canvas.addEventListener("pointerdown", (e) => {
   });
   if (!hits.length) return;
   hits.sort((a, b) => ORDER[a.object.userData.kind] - ORDER[b.object.userData.kind] || a.distance - b.distance);
-  const kind = hits[0].object.userData.kind;
+  let kind = hits[0].object.userData.kind;
+  let aim = false;
+  // ガラス棒を持っているときに、ろうとの中（ろ紙の上）をさわると、先がそこへ動く
+  if (kind === "funnel" && S.rod === "hand" && !drags.size) {
+    const p = pointOnPlane(178);
+    if (p && Math.hypot(p.x, p.y) < 27) { kind = "rod"; aim = true; }
+  }
   try { canvas.setPointerCapture(e.pointerId); } catch { /* 取り込めなくても続ける */ }
-  const d = { kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+  const d = { kind, aim, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
+  if (aim) aimRod(e);
   if (kind === "recv") { d.p0 = pointOnPlane(50); d.o0 = [pv.ox, pv.oy]; }
   drags.set(e.pointerId, d);
 });
@@ -349,7 +375,7 @@ canvas.addEventListener("pointermove", (e) => {
   d.x = e.clientX; d.y = e.clientY;
   const far = Math.hypot(e.clientX - d.x0, e.clientY - d.y0) >= 8;
   if (d.kind === "funnel") pv.phi += dx * 0.5;
-  if (d.kind === "rod" && S.rod === "hand" && far) pv.theta -= dx * 0.6;
+  if (d.kind === "rod" && S.rod === "hand" && (far || d.aim)) { d.aim = true; aimRod(e); }
   if (d.kind === "src" && S.src === "pour" && far) pv.tilt = clamp(pv.tilt - dx * 0.35, 0, G.TILT_MAX);
   if (d.kind === "recv" && d.p0) {
     setRay(e);
@@ -362,6 +388,15 @@ canvas.addEventListener("pointermove", (e) => {
   }
 });
 
+/** 指が指している方向へ、ガラス棒の先を動かす */
+function aimRod(e) {
+  setRay(e);
+  const p = pointOnPlane(175);
+  if (!p || Math.hypot(p.x, p.y) < 2) return;
+  const a = Math.atan2(p.y, p.x) / RAD;
+  pv.theta += signedDiff(a, pv.theta); // 一周したときに値が飛ばないように
+}
+
 function endDrag(e) {
   const d = drags.get(e.pointerId);
   if (!d) return;
@@ -369,11 +404,11 @@ function endDrag(e) {
   if (!S) return;
   const moved = Math.hypot(e.clientX - d.x0, e.clientY - d.y0);
   if (moved < 12) {
-    if (d.kind === "rod") act("rod", "rod", { to: S.rod === "hand" ? "desk" : "hand" });
+    if (d.kind === "rod" && !d.aim) act("rod", "rod", { to: S.rod === "hand" ? "desk" : "hand" });
     if (d.kind === "src") { pv.tilt = S.tilt; act("src", "beaker_src", { to: S.src === "pour" ? "desk" : "pour" }); pv.tilt = S.tilt; }
     if (d.kind === "wash") {
       if (!S.paperIn) toast("ろ紙をろうとに入れてから、水でぬらしましょう。");
-      else { act("wet", "washbottle"); squirtUntil = performance.now() + 900; }
+      else if (performance.now() - washStart > WASH_MS[2]) { act("wet", "washbottle"); washStart = performance.now(); }
     }
     if (d.kind === "paper_flat") openFold();
   }
@@ -441,9 +476,55 @@ foldInsert.addEventListener("click", () => {
 const tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3();
 const MUD = new THREE.Color(0x9a8060);
 
+function rodTop(theta) {
+  return new THREE.Vector3(ROD_TOP_R * Math.cos(theta * RAD), ROD_TOP_R * Math.sin(theta * RAD), ROD_TOP_Z);
+}
 function rodTip(theta) {
   const r = (158 - PAPER_APEX) * TAN30;
   return new THREE.Vector3(r * Math.cos(theta * RAD), r * Math.sin(theta * RAD), 158);
+}
+
+const ease = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/** ろ紙がぬれて見える割合（水をかけている間に少しずつぬれる） */
+function wetShown() {
+  const k = performance.now() - washStart;
+  return k >= WASH_MS[1] ? 1 : ease((k - WASH_MS[0]) / (WASH_MS[1] - WASH_MS[0]));
+}
+// 水をかけるときの洗浄びんの位置：ノズルの先が、ろうとのふちの少し外の上に来る
+const WASH_AT = new THREE.Vector3(-46, -18, 220);
+function drawWash() {
+  const k = performance.now() - washStart;
+  const [t1, t2, t3] = WASH_MS;
+  const lift = k < t1 ? ease(k / t1) : k < t2 ? 1 : ease(1 - (k - t2) / (t3 - t2));
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), WASH_TILT * lift * RAD);
+  const tipAt = NOZZLE.clone().applyQuaternion(q);
+  const pose = WASH_AT.clone().sub(tipAt);
+  washGroup.position.copy(WASH_HOME).lerp(pose, lift);
+  washGroup.quaternion.copy(q);
+  // にぎっている間は、びんが少しへこむ
+  const sq = k > t1 && k < t2 ? Math.min(1, (k - t1) / 150, (t2 - k) / 150) : 0;
+  washBody.scale.set(1 - 0.07 * sq, 1, 1);
+  // 水の流れ：ノズルから弧をえがいて、ろ紙の内側に当たる。当たるところはろ紙を一周する
+  const on = k > t1 && k < t2;
+  if (!on) { for (const b of squirt) b.visible = false; return; }
+  washGroup.updateMatrix();
+  const p0 = NOZZLE.clone().applyMatrix4(washGroup.matrix);
+  const dir = NOZZLE_DIR.clone().applyQuaternion(q);
+  const u = (k - t1) / (t2 - t1);
+  const psi = (200 + 360 * u) * RAD;
+  const zr = 181, rr = (zr - PAPER_APEX) * TAN30 - 0.6;
+  const p2 = new THREE.Vector3(rr * Math.cos(psi), rr * Math.sin(psi), zr);
+  const p1 = p0.clone().addScaledVector(dir, p0.distanceTo(p2) * 0.45);
+  const grow = Math.min(1, (k - t1) / 120), shrink = Math.min(1, (t2 - k) / 120);
+  const n = squirt.length;
+  const bez = (t) => new THREE.Vector3()
+    .addScaledVector(p0, (1 - t) * (1 - t)).addScaledVector(p1, 2 * t * (1 - t)).addScaledVector(p2, t * t);
+  const ta = 1 - shrink, tb = grow; // 出始めは先が伸び、止めるときは後ろから切れる
+  for (let i = 0; i < n; i++) {
+    const a = ta + (tb - ta) * (i / n), b = ta + (tb - ta) * ((i + 1) / n);
+    if (b - a < 1e-4) { squirt[i].visible = false; continue; }
+    setBeam(squirt[i], bez(a), bez(b), 1.1);
+  }
 }
 
 function frame() {
@@ -456,10 +537,11 @@ function frame() {
   P.paper_cone.visible = P.paper_fold.visible = S.paperIn;
   P.paper_flat.visible = !S.paperIn;
   const dirt = Math.min(1, D.track.vPoured / 60);
+  const wt = S.wet ? wetShown() : 0;
   for (const pm of paperMats) {
-    pm.m.color.copy(S.wet ? pm.wet : pm.base);
+    pm.m.color.copy(pm.base).lerp(pm.wet, wt);
     pm.m.color.lerp(MUD, dirt * 0.7);
-    pm.m.opacity = S.wet ? pm.op : 1;
+    pm.m.opacity = 1 + (pm.op - 1) * wt;
   }
   for (const c of creases) c.visible = S.paperIn;
   const hL = PAPER_H * G.levelRatio(D.vFun);
@@ -476,7 +558,7 @@ function frame() {
 
   // ガラス棒
   const tip = rodTip(pv.theta);
-  const rodDir = new THREE.Vector3().subVectors(HAND, tip).normalize();
+  const rodDir = new THREE.Vector3().subVectors(rodTop(pv.theta), tip).normalize();
   if (S.rod === "hand") {
     rodGroup.position.copy(tip);
     rodGroup.quaternion.setFromUnitVectors(new THREE.Vector3(1, 0, 0), rodDir);
@@ -488,12 +570,18 @@ function frame() {
   // 注ぐビーカー
   const touchPt = tip.clone().addScaledVector(rodDir, 70);
   if (S.src === "pour") {
-    if (S.rod === "hand") srcGroup.position.set(touchPt.x + 3.5, touchPt.y, touchPt.z);
-    else srcGroup.position.set(20, -5, 212);
-    srcGroup.rotation.y = -pv.tilt * RAD;
+    // ビーカーの口をガラス棒に当て、からだはガラス棒の横（奥の側）に出す
+    let yaw = 0;
+    if (S.rod === "hand") {
+      const sg = Math.cos(pv.theta * RAD) >= 0 ? 1 : -1;
+      const t = new THREE.Vector2(-Math.sin(pv.theta * RAD) * sg, Math.cos(pv.theta * RAD) * sg);
+      srcGroup.position.set(touchPt.x + t.x * 3.5, touchPt.y + t.y * 3.5, touchPt.z);
+      yaw = Math.atan2(t.y, t.x);
+    } else srcGroup.position.set(20, -5, 212);
+    srcGroup.quaternion.setFromEuler(new THREE.Euler(0, -pv.tilt * RAD, yaw, "ZYX"));
   } else {
     srcGroup.position.set(...SPOUT);
-    srcGroup.rotation.y = 0;
+    srcGroup.quaternion.identity();
   }
   srcLiquid.visible = D.vSrc > 0.3;
   srcGroup.updateMatrixWorld(true);
@@ -520,9 +608,7 @@ function frame() {
       setBeam(dripStream, stem, tmpB.set(stem.x, stem.y, surf), 0.7);
     }
   } else dripStream.visible = false;
-  // 洗びんの水
-  if (performance.now() < squirtUntil) setBeam(squirt, tmpA.set(-107, -45, 147), tmpB.set(-6, 0, 178), 0.9);
-  else squirt.visible = false;
+  drawWash();
 
   amountEl.textContent = S.paperIn || D.vFil > 0 ? `集めたろ液：約 ${Math.floor(D.vFil)} mL` : "";
   renderer.render(scene, camera);
@@ -541,10 +627,10 @@ function renderPanel() {
     <p class="instruction">${TEXT[key]}</p>
     <div class="howto"><ul>
       <li>ろ紙：机の上のろ紙を<b>タップ</b>して折ります。</li>
-      <li>洗びん：<b>タップ</b>すると、ろうとの中に水をかけます。</li>
-      <li>ろうと：ろうとか、あしを<b>左右になぞる</b>と回ります。</li>
+      <li>洗浄びん：<b>タップ</b>すると、ろうとの中に水をかけます。</li>
+      <li>ろうと：ろうとのふちか、あしを<b>左右になぞる</b>と回ります。</li>
       <li>下のビーカー：<b>なぞる</b>と動きます。</li>
-      <li>ガラス棒：<b>タップ</b>で持つ／置く。持っているときは<b>左右になぞる</b>と、先がろうとの中を動きます。</li>
+      <li>ガラス棒：<b>タップ</b>で持つ／置く。持っているときは、ろうとの中の<b>当てたいところをさわる</b>と、先がそこへ動きます（「ろうとの中」で見ると合わせやすい）。</li>
       <li>泥水のビーカー：<b>タップ</b>で持つ／置く。持っているときは<b>左になぞる</b>と傾き、右になぞるともどります。</li>
     </ul></div>
     <div class="views">${Object.entries(VIEWS).map(([k, v]) =>
