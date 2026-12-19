@@ -28,7 +28,7 @@
 }
 #fold[hidden] { display: none; }
 .fold-card { background: #fff; border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 92%; }
-.fold-card p { margin: 0; font-size: 0.95rem; text-align: center; }
+.fold-card p { margin: 0; font-size: 0.95rem; text-align: center; max-width: 300px; min-height: 2.8em; display: flex; align-items: center; justify-content: center; }
 #foldView { width: 300px; height: 300px; touch-action: none; border-radius: 10px; background: #8a6b4a; }
 .fold-btns { display: flex; gap: 10px; }
 .fold-btns button { white-space: nowrap; min-height: 48px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 0.95rem; }

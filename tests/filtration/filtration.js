@@ -420,49 +420,164 @@ canvas.addEventListener("pointercancel", endDrag);
 // ------------------------------------------------------------
 // ろ紙を折る
 // ------------------------------------------------------------
+// ろ紙を折る（電子書籍のページのように、指の左右の動きに合わせて折れる）
+//   1回目：円の右半分を左へ折る → できた半円を 90° 回して、折り目を下にする
+//   2回目：半円の右半分を左へ折る → 4分の1の扇形
 let foldDrag = null;
+const foldAnim = { p: 0, rot: 1, raf: 0 }; // p：いま折っている途中の割合（0〜1）、rot：半円を回す途中の割合
 function openFold() {
   foldEl.hidden = false;
+  foldAnim.p = 0;
+  foldAnim.rot = 1;
   drawFold();
+}
+/** 紙の形：0 円、1 上半分の半円、2 左上の扇形（中心 c, cy、半径 r） */
+function paperPath(ctx, k, c, cy, r) {
+  ctx.beginPath();
+  if (k === 0) ctx.arc(c, cy, r, 0, Math.PI * 2);
+  else if (k === 1) { ctx.moveTo(c + r, cy); ctx.arc(c, cy, r, 0, Math.PI, true); ctx.closePath(); }
+  else { ctx.moveTo(c, cy); ctx.lineTo(c - r, cy); ctx.arc(c, cy, r, Math.PI, Math.PI * 1.5); ctx.closePath(); }
+}
+/** 紙の向きと明るさで色を決める（cos が負なら裏側が見えている） */
+function paperShade(cos) {
+  const l = 84 + 13 * Math.abs(cos);
+  return `hsl(48, ${cos >= 0 ? 30 : 18}%, ${l}%)`;
 }
 function drawFold() {
   const dpr = Math.min(devicePixelRatio, 2);
   const w = foldCanvas.clientWidth || 300;
-  foldCanvas.width = foldCanvas.height = Math.round(w * dpr);
+  if (foldCanvas.width !== Math.round(w * dpr)) foldCanvas.width = foldCanvas.height = Math.round(w * dpr);
   const ctx = foldCanvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, w);
   const c = w / 2, r = w * 0.4;
-  ctx.fillStyle = "#fbfbf6"; ctx.strokeStyle = "#b9b5a6"; ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  if (S.fold === 0) ctx.arc(c, c, r, 0, Math.PI * 2);
-  else if (S.fold === 1) { ctx.moveTo(c - r, c - r * 0.3); ctx.arc(c, c - r * 0.3, r, Math.PI, 0, true); ctx.closePath(); }
-  else { ctx.moveTo(c - r * 0.5, c - r * 0.5); ctx.arc(c - r * 0.5, c - r * 0.5, r, 0, Math.PI / 2); ctx.closePath(); }
-  ctx.fill(); ctx.stroke();
-  // 折り目
-  ctx.strokeStyle = "#d8d4c6"; ctx.setLineDash([5, 4]);
-  ctx.beginPath();
-  if (S.fold === 1) { ctx.moveTo(c, c - r * 0.3); ctx.lineTo(c, c + r * 0.7); }
-  if (S.fold === 2) { ctx.moveTo(c - r * 0.5, c - r * 0.5); ctx.lineTo(c - r * 0.5 + r * 0.707, c - r * 0.5 + r * 0.707); }
-  ctx.stroke(); ctx.setLineDash([]);
-  foldMsg.textContent = [
-    "指でろ紙の上をなぞって、半分に折りましょう。",
-    "もう一度なぞって、さらに半分に折りましょう。",
-    "折れました。円すい形に開いて、ろうとに入れましょう。",
-  ][S.fold];
-  foldInsert.disabled = S.fold !== 2;
+  const yHalf = c + r * 0.25; // 半円・扇形のときの中心（画面のまん中に見えるように）
+  const k = S.fold;           // いまの形
+  const p = k < 2 ? foldAnim.p : 0;
+  ctx.lineJoin = "round";
+
+  // 1回目のあと、半円を回している途中
+  if (k === 1 && foldAnim.rot < 1) {
+    const t = foldAnim.rot, cy = c + (yHalf - c) * t;
+    ctx.save();
+    ctx.translate(c, cy); ctx.rotate((t - 1) * Math.PI / 2); ctx.translate(-c, -cy);
+    paperPath(ctx, 1, c, cy, r);
+    ctx.fillStyle = paperShade(1); ctx.fill();
+    ctx.strokeStyle = "#a9a493"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+    foldMsg.textContent = "半分に折れました。";
+    foldInsert.disabled = true;
+    return;
+  }
+
+  const cy = k === 0 ? c : yHalf;
+  const ax = c; // 折り目（たての線）
+  const a = p * Math.PI; // めくっている角度
+
+  // 動かない左側
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, k === 2 ? w : ax, w); ctx.clip();
+  paperPath(ctx, k, c, cy, r);
+  ctx.fillStyle = paperShade(1); ctx.fill();
+  ctx.strokeStyle = "#a9a493"; ctx.lineWidth = 1.5; ctx.stroke();
+  // めくれた紙の影
+  if (p > 0 && k < 2) {
+    const g = ctx.createLinearGradient(ax, 0, ax - r * 0.7, 0);
+    g.addColorStop(0, `rgba(60,45,20,${0.28 * Math.sin(a)})`);
+    g.addColorStop(1, "rgba(60,45,20,0)");
+    ctx.fillStyle = g;
+    paperPath(ctx, k, c, cy, r); ctx.fill();
+  }
+  ctx.restore();
+  if (k === 2) {
+    foldMsg.textContent = "折れました。円すい形に開いて、ろうとに入れましょう。";
+    foldInsert.disabled = false;
+    return;
+  }
+
+  // 折り目の目安（点線）
+  if (p === 0) {
+    ctx.save();
+    ctx.strokeStyle = "#c9c4b3"; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(ax, k === 0 ? cy - r : cy - r); ctx.lineTo(ax, k === 0 ? cy + r : cy); ctx.stroke();
+    ctx.restore();
+  }
+
+  // めくっている右側：細いたての帯に分け、折り目から遠いところほど先にめくれる（紙が丸まる）
+  const N = 40, ds = r / N;
+  const bend = 1.1 * Math.sin(a);
+  let X = ax, Z = 0;
+  for (let i = 0; i < N; i++) {
+    const s = (i + 0.5) / N;
+    const th = Math.min(Math.PI, a + bend * s);
+    const cos = Math.cos(th);
+    const X2 = X + cos * ds, Z2 = Z + Math.sin(th) * ds;
+    const sx = (X2 - X) / ds;
+    const tx = X - sx * (ax + i * ds);
+    const f = 1 + (Z + Z2) / 2 / (r * 5); // 持ち上がったところは少し大きく見える
+    ctx.save();
+    ctx.setTransform(dpr * (Math.abs(sx) < 0.02 ? (sx < 0 ? -0.02 : 0.02) : sx), 0, 0, dpr * f, dpr * tx, dpr * (1 - f) * cy);
+    ctx.beginPath(); ctx.rect(ax + i * ds - 0.4, 0, ds + 0.8, w); ctx.clip();
+    paperPath(ctx, k, c, cy, r);
+    ctx.fillStyle = paperShade(cos); ctx.fill();
+    ctx.strokeStyle = "#a9a493"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.restore();
+    X = X2; Z = Z2;
+  }
+  foldMsg.textContent = k === 0
+    ? "ろ紙の右側を左へなぞって、半分に折りましょう。"
+    : "もう一度、右側を左へなぞって、さらに半分に折りましょう。";
+  foldInsert.disabled = true;
+}
+/** p を目標まで動かし、折り終わったら記録する */
+function animateFold(target) {
+  cancelAnimationFrame(foldAnim.raf);
+  const step = () => {
+    const d = target - foldAnim.p;
+    foldAnim.p += Math.sign(d) * Math.min(Math.abs(d), 0.07);
+    if (Math.abs(target - foldAnim.p) < 1e-3) {
+      foldAnim.p = target;
+      if (target === 1 && S.fold < 2) {
+        act("fold", "paper", { to: S.fold + 1 });
+        foldAnim.p = 0;
+        if (S.fold === 1) { foldAnim.rot = 0; rotateHalf(); return; }
+      }
+      drawFold();
+      return;
+    }
+    drawFold();
+    foldAnim.raf = requestAnimationFrame(step);
+  };
+  foldAnim.raf = requestAnimationFrame(step);
+}
+function rotateHalf() {
+  const t0 = performance.now();
+  const step = () => {
+    foldAnim.rot = Math.min(1, (performance.now() - t0) / 450);
+    drawFold();
+    if (foldAnim.rot < 1) foldAnim.raf = requestAnimationFrame(step);
+  };
+  foldAnim.raf = requestAnimationFrame(step);
 }
 foldCanvas.addEventListener("pointerdown", (e) => {
+  if (S.fold >= 2 || foldAnim.rot < 1) return;
   try { foldCanvas.setPointerCapture(e.pointerId); } catch { /* 続ける */ }
-  foldDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  cancelAnimationFrame(foldAnim.raf);
+  foldDrag = { id: e.pointerId, x: e.clientX, p0: foldAnim.p };
 });
-foldCanvas.addEventListener("pointerup", (e) => {
+foldCanvas.addEventListener("pointermove", (e) => {
   if (!foldDrag || foldDrag.id !== e.pointerId) return;
-  const far = Math.hypot(e.clientX - foldDrag.x, e.clientY - foldDrag.y) >= 60;
-  foldDrag = null;
-  if (far && S.fold < 2) { act("fold", "paper", { to: S.fold + 1 }); drawFold(); }
+  const span = foldCanvas.clientWidth * 0.55; // これだけ左へ動かすと折れきる
+  foldAnim.p = clamp(foldDrag.p0 + (foldDrag.x - e.clientX) / span, 0, 1);
+  drawFold();
 });
-foldCanvas.addEventListener("pointercancel", () => { foldDrag = null; });
+function endFoldDrag(e) {
+  if (!foldDrag || foldDrag.id !== e.pointerId) return;
+  foldDrag = null;
+  animateFold(foldAnim.p > 0.5 ? 1 : 0); // 半分より多く折っていれば折りきる。少なければもどる
+}
+foldCanvas.addEventListener("pointerup", endFoldDrag);
+foldCanvas.addEventListener("pointercancel", endFoldDrag);
 document.getElementById("foldClose").addEventListener("click", () => { foldEl.hidden = true; });
 foldInsert.addEventListener("click", () => {
   if (S.fold !== 2 || S.paperIn) return;
