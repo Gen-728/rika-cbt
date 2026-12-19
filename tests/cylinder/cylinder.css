@@ -1,0 +1,51 @@
+/* 画面の骨組み・パネル・ダイアログは ../circuit/circuit.css を共用 */
+#stage { position: relative; min-width: 0; min-height: 0; background: #e6eaef; overflow: hidden; }
+#view { width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+#loading {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 1.1rem; color: var(--muted); text-align: center; padding: 16px;
+}
+#loading[hidden] { display: none; }
+
+#panel .howto li { margin-bottom: 3px; }
+#panel .howto ul { margin: 0; padding-left: 1.2em; }
+.btns button:disabled { opacity: 0.45; }
+
+/* 器具の操作ボタン */
+.tools { display: flex; flex-direction: column; gap: 8px; }
+.tools .hint { font-size: 0.85rem; color: var(--muted); margin: 0; }
+.tools .row2 { display: flex; gap: 8px; }
+.tools button {
+  flex: 1; min-height: 48px; border-radius: 10px; border: 1px solid var(--line); background: #fff;
+  font-size: 0.95rem; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.tools button.hold { background: #e8f1fd; border-color: #8db4ea; font-weight: 700; }
+.tools button.hold.on { background: var(--accent); color: #fff; }
+.tools button.on { background: #1d2330; color: #fff; border-color: #1d2330; }
+
+/* 読んだ値 */
+.answer { display: flex; align-items: center; gap: 8px; font-size: 1.05rem; }
+.answer input { width: 7em; font-size: 1.3rem; text-align: right; }
+
+/* 近くで見る */
+#zoomBtn {
+  position: absolute; left: 12px; top: 12px; min-height: 44px; padding: 0 16px; border-radius: 10px;
+  border: 1px solid var(--line); background: rgba(255,255,255,.94); font-size: 0.95rem; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+}
+#zoomBtn.on { background: #1d2330; color: #fff; }
+
+/* 目の高さ */
+#eyeCtl {
+  position: absolute; right: 10px; top: 50%; transform: translateY(-50%); height: 78%;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  background: rgba(255,255,255,.9); border-radius: 14px; padding: 8px 6px; box-shadow: 0 2px 8px rgba(0,0,0,.15);
+  touch-action: none; user-select: none; -webkit-user-select: none;
+}
+.eye-label { font-size: 0.75rem; text-align: center; color: var(--muted); line-height: 1.2; }
+#eyeCtl button { width: 44px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: #fff; font-size: 0.9rem; }
+#eyeTrack { position: relative; flex: 1; width: 44px; touch-action: none; }
+#eyeTrack::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 6px; margin-left: -3px; border-radius: 3px; background: #cfd6df; }
+#eyeKnob {
+  position: absolute; left: 50%; width: 40px; height: 30px; margin: -15px 0 0 -20px; border-radius: 15px;
+  background: #1d2330; color: #fff; font-size: 1rem; display: flex; align-items: center; justify-content: center;
+}

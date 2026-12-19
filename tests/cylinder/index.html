@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+  <title>メスシリンダー</title>
+  <link rel="stylesheet" href="../../css/base.css">
+  <link rel="stylesheet" href="../circuit/circuit.css">
+  <link rel="stylesheet" href="cylinder.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div class="cbt">
+    <header class="bar">
+      <span id="taskNo"></span>
+      <span id="who"></span>
+    </header>
+
+    <div class="work">
+      <aside id="panel"></aside>
+      <div id="stage">
+        <canvas id="view" aria-label="メスシリンダー"></canvas>
+        <div id="loading">3Dモデルを読み込んでいます…</div>
+        <button type="button" id="zoomBtn">近くで見る</button>
+        <div id="eyeCtl" aria-label="目の高さ">
+          <span class="eye-label">目の<br>高さ</span>
+          <button type="button" id="eyeUp" aria-label="目を上げる">▲</button>
+          <div id="eyeTrack"><div id="eyeKnob">👁</div></div>
+          <button type="button" id="eyeDown" aria-label="目を下げる">▼</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" hidden></div>
+  <div id="modal" hidden></div>
+
+  <script src="grader.js"></script>
+  <script type="module" src="cylinder.js"></script>
+</body>
+</html>

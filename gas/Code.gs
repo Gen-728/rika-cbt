@@ -6,12 +6,13 @@
 /**
  * 理科CBT 受信用 Google Apps Script
  *
- * ファイルは5つ必要：
+ * ファイルは6つ必要：
  *   Code.gs             … このファイル
  *   Grader.gs           … tests/circuit/grader.js の中身（電気回路をサーバー側で採点し直すため）
  *   BurnerGrader.gs     … tests/burner/grader.js の中身（ガスバーナーをサーバー側で採点し直すため）
  *   MicroscopeGrader.gs … tests/microscope/grader.js の中身（顕微鏡をサーバー側で採点し直すため）
  *   FiltrationGrader.gs … tests/filtration/grader.js の中身（ろ過をサーバー側で採点し直すため）
+ *   CylinderGrader.gs   … tests/cylinder/grader.js の中身（メスシリンダーをサーバー側で採点し直すため）
  *
  * 不正対策：
  *   - 受付コード：スプレッドシートのメニュー「理科CBT → 受付を開始する」で
@@ -270,6 +271,7 @@ function verifyByTest_(r) {
   if (id.indexOf("burner-") === 0 && typeof BurnerGrader !== "undefined") return BurnerGrader.verifySession(r);
   if (id.indexOf("microscope-") === 0 && typeof MicroscopeGrader !== "undefined") return MicroscopeGrader.verifySession(r);
   if (id.indexOf("filtration-") === 0 && typeof FiltrationGrader !== "undefined") return FiltrationGrader.verifySession(r);
+  if (id.indexOf("cylinder-") === 0 && typeof CylinderGrader !== "undefined") return CylinderGrader.verifySession(r);
   return null;
 }
 
@@ -280,5 +282,6 @@ function missingGrader_(r) {
   if (id.indexOf("burner-") === 0 && typeof BurnerGrader === "undefined") return "BurnerGrader.gs がないため端末の得点のまま";
   if (id.indexOf("microscope-") === 0 && typeof MicroscopeGrader === "undefined") return "MicroscopeGrader.gs がないため端末の得点のまま";
   if (id.indexOf("filtration-") === 0 && typeof FiltrationGrader === "undefined") return "FiltrationGrader.gs がないため端末の得点のまま";
+  if (id.indexOf("cylinder-") === 0 && typeof CylinderGrader === "undefined") return "CylinderGrader.gs がないため端末の得点のまま";
   return "";
 }
