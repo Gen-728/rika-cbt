@@ -31,6 +31,7 @@ const foldEl = document.getElementById("fold");
 const foldCanvas = document.getElementById("foldView");
 const foldMsg = document.getElementById("foldMsg");
 const foldInsert = document.getElementById("foldInsert");
+const foldUndo = document.getElementById("foldUndo");
 document.getElementById("who").textContent = sid;
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -424,11 +425,10 @@ canvas.addEventListener("pointercancel", endDrag);
 //   1回目：円の右半分を左へ折る → できた半円を 90° 回して、折り目を下にする
 //   2回目：半円の右半分を左へ折る → 4分の1の扇形
 let foldDrag = null;
-const foldAnim = { p: 0, rot: 1, raf: 0 }; // p：いま折っている途中の割合（0〜1）、rot：半円を回す途中の割合
+const foldAnim = { p: 0, rot: 1, back: 0, busy: false, raf: 0 }; // p：いま折っている途中の割合（0〜1）、rot：半円を回す途中の割合
 function openFold() {
   foldEl.hidden = false;
-  foldAnim.p = 0;
-  foldAnim.rot = 1;
+  if (!foldAnim.busy) { foldAnim.p = 0; foldAnim.rot = 1; foldAnim.back = 0; }
   drawFold();
 }
 /** 紙の形：0 円、1 上半分の半円、2 左上の扇形（中心 c, cy、半径 r） */
@@ -444,6 +444,10 @@ function paperShade(cos) {
   return `hsl(48, ${cos >= 0 ? 30 : 18}%, ${l}%)`;
 }
 function drawFold() {
+  drawFoldInner();
+  foldUndo.disabled = S.fold === 0 || foldAnim.busy || !!foldDrag;
+}
+function drawFoldInner() {
   const dpr = Math.min(devicePixelRatio, 2);
   const w = foldCanvas.clientWidth || 300;
   if (foldCanvas.width !== Math.round(w * dpr)) foldCanvas.width = foldCanvas.height = Math.round(w * dpr);
@@ -456,16 +460,16 @@ function drawFold() {
   const p = k < 2 ? foldAnim.p : 0;
   ctx.lineJoin = "round";
 
-  // 1回目のあと、半円を回している途中
-  if (k === 1 && foldAnim.rot < 1) {
-    const t = foldAnim.rot, cy = c + (yHalf - c) * t;
+  // 1回目のあとに半円を回している途中（もどすときは逆に回す）
+  if ((k === 1 && foldAnim.rot < 1) || (k === 0 && foldAnim.back > 0)) {
+    const t = k === 1 ? foldAnim.rot : foldAnim.back, cy = c + (yHalf - c) * t;
     ctx.save();
     ctx.translate(c, cy); ctx.rotate((t - 1) * Math.PI / 2); ctx.translate(-c, -cy);
     paperPath(ctx, 1, c, cy, r);
     ctx.fillStyle = paperShade(1); ctx.fill();
     ctx.strokeStyle = "#a9a493"; ctx.lineWidth = 1.5; ctx.stroke();
     ctx.restore();
-    foldMsg.textContent = "半分に折れました。";
+    foldMsg.textContent = k === 1 ? "半分に折れました。" : "ひとつもどしています。";
     foldInsert.disabled = true;
     return;
   }
@@ -529,6 +533,38 @@ function drawFold() {
     : "もう一度、右側を左へなぞって、さらに半分に折りましょう。";
   foldInsert.disabled = true;
 }
+/** まちがえて折ったとき：ひとつ前にもどす（折ったときと逆の動きで開く） */
+foldUndo.addEventListener("click", () => {
+  if (S.fold === 0 || S.paperIn || foldAnim.busy || foldDrag) return;
+  cancelAnimationFrame(foldAnim.raf);
+  const from = S.fold;
+  act("unfold", "paper", { to: from - 1 });
+  foldAnim.busy = true;
+  foldAnim.p = 1;
+  const open = () => { // 折った部分を右へめくって開く
+    const step = () => {
+      foldAnim.p = Math.max(0, foldAnim.p - 0.06);
+      drawFold();
+      if (foldAnim.p > 0) foldAnim.raf = requestAnimationFrame(step);
+      else { foldAnim.busy = false; drawFold(); }
+    };
+    foldAnim.raf = requestAnimationFrame(step);
+  };
+  if (from === 2) { foldAnim.rot = 1; open(); return; }
+  // 半円を回してもどしてから、開く
+  foldAnim.p = 0;
+  const t0 = performance.now();
+  const turn = () => {
+    const t = Math.min(1, (performance.now() - t0) / 450);
+    foldAnim.back = 1 - t;
+    drawFold();
+    if (t < 1) foldAnim.raf = requestAnimationFrame(turn);
+    else { foldAnim.back = 0; foldAnim.p = 1; open(); }
+  };
+  foldAnim.back = 1;
+  foldAnim.raf = requestAnimationFrame(turn);
+});
+
 /** p を目標まで動かし、折り終わったら記録する */
 function animateFold(target) {
   cancelAnimationFrame(foldAnim.raf);
@@ -560,7 +596,7 @@ function rotateHalf() {
   foldAnim.raf = requestAnimationFrame(step);
 }
 foldCanvas.addEventListener("pointerdown", (e) => {
-  if (S.fold >= 2 || foldAnim.rot < 1) return;
+  if (S.fold >= 2 || foldAnim.rot < 1 || foldAnim.busy) return;
   try { foldCanvas.setPointerCapture(e.pointerId); } catch { /* 続ける */ }
   cancelAnimationFrame(foldAnim.raf);
   foldDrag = { id: e.pointerId, x: e.clientX, p0: foldAnim.p };

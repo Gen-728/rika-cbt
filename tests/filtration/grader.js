@@ -185,6 +185,11 @@ var FiltrationGrader = (function () {
         s.fold++;
         break;
       }
+      case "unfold": { // まちがえて折ったときに、ひとつ前にもどす
+        if (s.paperIn || Number(ev.to) !== s.fold - 1 || s.fold <= 0) { s.problems.push("unfold"); break; }
+        s.fold--;
+        break;
+      }
       case "insert": {
         if (s.paperIn || s.fold !== 2) { s.problems.push("insert"); break; }
         s.paperIn = true;
