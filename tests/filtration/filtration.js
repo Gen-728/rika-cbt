@@ -60,15 +60,15 @@ const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 10);
 let root;
 const P = {};
 let funnelGroup, recvGroup, rodGroup, srcGroup;
-let funLiquid, filtrate, srcLiquid, pourStream, dripStream, washGroup, washBody;
+let funLiquid, filtrate, srcLiquid, srcSurface, pourStream, dripStream, washGroup, washBody;
 const squirt = [];
 const proxies = [];
 const paperMats = [];
 const creases = [];
 const srcClip = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
 
-const NAMES = ["stand", "funnel", "paper_cone", "paper_fold", "paper_flat", "beaker_recv", "beaker_src", "rod", "washbottle", "wash_cap"];
-const SPOUT = [97.5, -25, 89];             // 注ぐビーカーの口（モデルの座標）
+const NAMES = ["stand", "funnel", "paper_cone", "paper_fold", "paper_flat", "beaker_recv", "beaker_src", "recv_marks", "src_marks", "rod", "washbottle", "wash_cap"];
+const SPOUT = [90.5, -25, 89];             // 注ぐビーカーの口（モデルの座標）
 const ROD_TOP_R = 48, ROD_TOP_Z = 262;     // ガラス棒の上の方（先と同じ側に、少し外へ傾けて持つ）
 const NOZZLE = new THREE.Vector3(28, 0, 147.5);       // 洗浄びんのノズルの先（びんの底の中心から）
 const NOZZLE_DIR = new THREE.Vector3(1, 0, -0.55).normalize();
@@ -131,7 +131,16 @@ async function loadModel() {
   // 受けるビーカー（ろ液といっしょに動く）
   recvGroup = new THREE.Group();
   root.add(recvGroup);
-  recvGroup.add(P.beaker_recv);
+  recvGroup.add(P.beaker_recv, P.recv_marks);
+  // ビーカーのガラス（つやのある透明）
+  const glass = new THREE.MeshPhysicalMaterial({
+    color: 0xf2fafc, transparent: true, opacity: 0.24, roughness: 0.04, metalness: 0,
+    clearcoat: 1, clearcoatRoughness: 0.04, envMapIntensity: 1.5, side: THREE.DoubleSide, depthWrite: false,
+  });
+  for (const n of ["beaker_recv", "beaker_src"]) P[n].traverse((o) => { if (o.isMesh) o.material = glass; });
+  for (const n of ["recv_marks", "src_marks"]) P[n].traverse((o) => {
+    if (o.isMesh) o.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, emissive: 0x444444 });
+  });
   filtrate = new THREE.Mesh(new THREE.CylinderGeometry(31.2, 31.2, 1, 40).rotateX(Math.PI / 2).translate(0, 0, 0.5),
     new THREE.MeshStandardMaterial({ color: 0xcfe3ea, transparent: true, opacity: 0.5, roughness: 0.2 }));
   filtrate.position.z = 16;
@@ -147,12 +156,17 @@ async function loadModel() {
   // 注ぐビーカー（原点が口）
   srcGroup = new THREE.Group();
   root.add(srcGroup);
-  srcGroup.add(P.beaker_src);
+  srcGroup.add(P.beaker_src, P.src_marks);
   P.beaker_src.position.set(-SPOUT[0], -SPOUT[1], -SPOUT[2]);
+  P.src_marks.position.set(-SPOUT[0], -SPOUT[1], -SPOUT[2]);
   srcLiquid = new THREE.Mesh(new THREE.CylinderGeometry(31, 31, 86, 40).rotateX(Math.PI / 2),
     new THREE.MeshStandardMaterial({ color: 0x7a5a3a, transparent: true, opacity: 0.88, side: THREE.DoubleSide, roughness: 0.3, clippingPlanes: [srcClip] }));
   srcLiquid.position.set(130 - SPOUT[0], 0, 2 + 43 - SPOUT[2]);
   srcGroup.add(srcLiquid);
+  // 置いてあるときの液面（上から見ても水面の高さがわかるように）
+  srcSurface = new THREE.Mesh(new THREE.CircleGeometry(31, 48),
+    new THREE.MeshStandardMaterial({ color: 0x8d6c4a, transparent: true, opacity: 0.96, roughness: 0.25, side: THREE.DoubleSide }));
+  srcGroup.add(srcSurface);
 
   // 液の流れ（細い棒で表す）
   const mud = new THREE.MeshStandardMaterial({ color: 0x7a5a3a, transparent: true, opacity: 0.85 });
@@ -739,6 +753,8 @@ function frame() {
   const fill = D.vSrc * 1000 / (Math.PI * SRC_R * SRC_R);
   const lvl = srcGroup.localToWorld(new THREE.Vector3(130 - SPOUT[0], 0, 2 + fill - SPOUT[2]));
   srcClip.set(new THREE.Vector3(0, -1, 0), lvl.y);
+  srcSurface.visible = srcLiquid.visible && pv.tilt < 0.5;
+  srcSurface.position.set(130 - SPOUT[0], 0, 2 + fill - SPOUT[2]);
 
   // 液の流れ
   const pouring = G.pourRate(D) > 0;
