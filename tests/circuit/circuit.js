@@ -3,22 +3,19 @@
 // URL: tests/circuit/index.html?sid=2-3-15&tasks=series,parallel,...
 // =============================================================
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
+import { sid, MODE, PRACTICE, pickTasks, backUrl, answerButton, bindAnswer, practiceResult, practiceEnd } from "../../js/page.js";
+import { PinchZoom, onPinch } from "../../js/pinch.js";
 import { simulate, RANGES } from "./sim.js";
 import { GEOM, renderPart, renderTerminals, termXY, wireGeom, meterFace } from "./parts.js";
 import { TASKS, TASK_ORDER } from "./tasks.js";
 
-const params = new URLSearchParams(location.search);
-const sid = params.get("sid") || "0-0-0";
-const taskKeys = (params.get("tasks") || TASK_ORDER.join(","))
-  .split(",").filter((k) => TASKS[k]);
+const taskKeys = pickTasks(TASK_ORDER);
 
 const svg = document.getElementById("board");
 const layer = document.getElementById("layer");
 const panel = document.getElementById("panel");
 const toastEl = document.getElementById("toast");
 const modalEl = document.getElementById("modal");
-
-document.getElementById("who").textContent = sid;
 
 // 器具を最初に置く場所（シャッフルして使う）
 const SLOTS = [[190, 170], [500, 150], [810, 170], [190, 460], [500, 470], [810, 460]];
@@ -28,6 +25,34 @@ const BOARD = { x0: 110, x1: 890, y0: 110, y1: 540 };
 let ti = 0;           // 何番目の課題か
 let task, session;    // 現在の課題と記録
 let st;               // 課題の状態
+
+// ------------------------------------------------------------
+// 拡大・縮小（ピンチ）：SVG の見える範囲（viewBox）を変える
+// ------------------------------------------------------------
+const FULL = { x: 60, y: 40, w: 880, h: 560 }; // 必ず見せる範囲
+const pz = new PinchZoom(svg, {
+  max: 4,
+  onChange: applyZoom,
+  onEnd: (z) => session?.log("camera", "board", { zoom: Math.round(z * 10) / 10 }),
+  cancel: cancelDrag,
+});
+function applyZoom() {
+  const cw = svg.clientWidth, ch = svg.clientHeight;
+  if (!cw || !ch) return;
+  const k = Math.max(FULL.w / cw, FULL.h / ch), w = cw * k, h = ch * k;
+  const x = FULL.x + (FULL.w - w) / 2, y = FULL.y + (FULL.h - h) / 2;
+  svg.setAttribute("viewBox", `${x + pz.ox * w} ${y + pz.oy * h} ${w / pz.s} ${h / pz.s}`);
+}
+new ResizeObserver(() => applyZoom()).observe(svg);
+
+/** ピンチになったので、その指でしていた操作をなかったことにする */
+function cancelDrag(id) {
+  const d = st.drag;
+  if (!d || d.id !== id) return;
+  if (d.mode === "part") [d.part.x, d.part.y] = d.from;
+  st.drag = null;
+  render();
+}
 
 // ------------------------------------------------------------
 // 課題の準備
@@ -54,8 +79,9 @@ function setupTask() {
     pending: null, selectedWire: null, drag: null,
     flags: {}, liveWarned: false, answer: "",
   };
-  session = new Session({ studentId: sid, testId: `circuit-${key}`, mode: "test" });
+  session = new Session({ studentId: sid, testId: `circuit-${key}`, mode: MODE });
   session.log("start", "task", { voltage, layout: parts.map(({ id, x, y }) => ({ id, x, y })) });
+  pz.reset();
   renderPanel();
   render();
 }
@@ -207,16 +233,17 @@ function nearestTerm(pt, maxD = 34) {
 }
 
 svg.addEventListener("pointerdown", (e) => {
-  if (st.drag || !e.isPrimary) return;
-  const pt = svgPoint(e);
   const del = e.target.closest("[data-delwire]");
   const term = e.target.closest("[data-term]");
   const wire = e.target.closest("[data-wire]");
   const part = e.target.closest("[data-part]");
+  const kind = term?.dataset.term || part?.dataset.part || (wire || del ? "wire" : null);
+  if (pz.down(e, kind) || st.drag || !e.isPrimary) return;
+  const pt = svgPoint(e);
 
   if (del) { removeWire(+del.dataset.delwire); render(); return; }
   if (term) {
-    st.drag = { mode: "wire", term: term.dataset.term, start: pt, pt, moved: false };
+    st.drag = { id: e.pointerId, mode: "wire", term: term.dataset.term, start: pt, pt, moved: false };
   } else if (wire) {
     const id = +wire.dataset.wire;
     st.selectedWire = st.selectedWire === id ? null : id;
@@ -225,7 +252,7 @@ svg.addEventListener("pointerdown", (e) => {
     return;
   } else if (part) {
     const p = partById(part.dataset.part);
-    st.drag = { mode: "part", part: p, start: pt, from: [p.x, p.y], off: [pt.x - p.x, pt.y - p.y], moved: false };
+    st.drag = { id: e.pointerId, mode: "part", part: p, start: pt, from: [p.x, p.y], off: [pt.x - p.x, pt.y - p.y], moved: false };
   } else {
     st.pending = null; st.selectedWire = null;
     render();
@@ -236,7 +263,7 @@ svg.addEventListener("pointerdown", (e) => {
 
 svg.addEventListener("pointermove", (e) => {
   const d = st.drag;
-  if (!d) return;
+  if (!d || d.id !== e.pointerId) return;
   const pt = svgPoint(e);
   if (Math.hypot(pt.x - d.start.x, pt.y - d.start.y) > 8) d.moved = true;
   if (d.mode === "wire") { d.pt = pt; if (d.moved) render(); }
@@ -249,7 +276,7 @@ svg.addEventListener("pointermove", (e) => {
 
 function endDrag(e) {
   const d = st.drag;
-  if (!d) return;
+  if (!d || d.id !== e.pointerId) return;
   st.drag = null;
   const pt = svgPoint(e);
   if (d.mode === "wire") {
@@ -286,11 +313,11 @@ function renderPanel() {
   panel.innerHTML = `
     <h2>${task.title}</h2>
     <p class="instruction">${task.instruction}</p>
-    <p class="howto">端子から端子へ<b>なぞる</b>（または端子を2つ<b>タップ</b>）と導線がつながります。導線をタップすると取りはずせます。器具はドラッグで動かせます。</p>
+    <p class="howto">端子から端子へ<b>なぞる</b>（または端子を2つ<b>タップ</b>）と導線がつながります。導線をタップすると取りはずせます。器具はドラッグで動かせます。2本の指を<b>広げる</b>と大きく、<b>せばめる</b>と小さくなります。</p>
     ${hasMeter ? `
       <div class="meterbox">
         <svg viewBox="0 0 200 125" id="meterFace"></svg>
-        <button type="button" class="zoom" id="zoomBtn">目盛りを拡大して見る</button>
+        <p class="note">目盛りの上で指を<b>広げる</b>（またはタップする）と、大きく見られます。</p>
       </div>
       <div class="answer">
         <label>${task.answer.label}
@@ -301,6 +328,7 @@ function renderPanel() {
       <div class="btnrow">
         <button type="button" id="resetBtn">やり直す</button>
       </div>
+      ${answerButton()}
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
 
@@ -308,19 +336,25 @@ function renderPanel() {
     const inp = document.getElementById("answer");
     inp.addEventListener("input", () => { st.answer = inp.value; });
     inp.addEventListener("change", () => session.log("answer_input", "answer", { value: inp.value }));
-    document.getElementById("zoomBtn").addEventListener("click", showZoom);
+    const face = document.getElementById("meterFace");
+    face.addEventListener("click", showZoom);
+    onPinch(face, { onOut: showZoom });
   }
   document.getElementById("resetBtn").addEventListener("click", resetWires);
   document.getElementById("doneBtn").addEventListener("click", submit);
+  bindAnswer(modal, "circuit", st.key, answerCtx);
 }
 
 async function showZoom() {
+  if (!modalEl.hidden) return;
   session.log("zoom", "meter");
   const m = st.parts.find((p) => p.type === "ammeter" || p.type === "voltmeter");
   const c = st.sim.comps[m.id];
   const frac = c.activeTerm ? c.reading / RANGES[c.activeTerm] : 0;
-  await modal(`<svg viewBox="0 0 200 125" class="bigface">${meterFace(m.type, frac)}</svg>`,
+  const closed = modal(`<svg viewBox="0 0 200 125" class="bigface">${meterFace(m.type, frac)}</svg>`,
     [{ label: "とじる", cls: "primary" }]);
+  onPinch(modalEl.querySelector(".bigface"), { onIn: () => modalEl.querySelector("button[data-i]").click() });
+  await closed;
 }
 
 async function resetWires() {
@@ -334,6 +368,20 @@ async function resetWires() {
   render();
 }
 
+/** 練習で見せる、答えの値。正しくつないだ回路を計算して求める */
+function answerCtx() {
+  if (!task.answer) return {};
+  const am = st.key === "ammeter", term = am ? "m500" : st.voltage > 3 ? "v15" : "v3";
+  const parts = st.parts.map((p) => ({ ...p, closed: true }));
+  const id = Object.fromEntries(parts.map((p) => [p.type, p.id]));
+  const loop = am
+    ? [["battery.plus", "ammeter.plus"], [`ammeter.${term}`, "bulb.a"], ["bulb.b", "switch.a"], ["switch.b", "battery.minus"]]
+    : [["battery.plus", "bulb.a"], ["bulb.b", "switch.a"], ["switch.b", "battery.minus"], ["voltmeter.plus", "bulb.a"], [`voltmeter.${term}`, "bulb.b"]];
+  const at = (t) => { const [type, n] = t.split("."); return `${id[type]}.${n}`; };
+  const c = simulate(parts, loop.map(([a, b]) => ({ a: at(a), b: at(b) }))).comps[id[st.key]];
+  return am ? { value: Math.round(c.reading * 1000) } : { value: c.reading.toFixed(1), range: `${RANGES[term]}V` };
+}
+
 // ------------------------------------------------------------
 // 提出と採点
 // ------------------------------------------------------------
@@ -342,9 +390,11 @@ async function submit() {
     await modal(`<p>${task.answer.label}を入力してから「できた」を押しましょう。</p>`, [{ label: "OK", cls: "primary" }]);
     return;
   }
-  const i = await modal("<p>この回路で提出しますか？<br>提出すると、この課題には戻れません。</p>",
-    [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
-  if (i !== 1) return;
+  if (!PRACTICE) {
+    const i = await modal("<p>この回路で提出しますか？<br>提出すると、この課題には戻れません。</p>",
+      [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
+    if (i !== 1) return;
+  }
 
   const criteria = task.grade({
     parts: st.parts, wires: st.wires, voltage: st.voltage, answer: st.answer, log: session.events,
@@ -358,6 +408,7 @@ async function submit() {
     },
   });
   session.finish({ score, maxScore: criteria.length, criteria });
+  if (PRACTICE && await practiceResult(modal, "circuit", st.key, criteria, answerCtx(), ti === taskKeys.length - 1)) { setupTask(); return; }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
@@ -366,6 +417,7 @@ function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
   layer.innerHTML = "";
   const summary = "<p>先生の指示を待ちましょう。</p>";
+  if (PRACTICE) { practiceEnd(panel); return; }
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <div>${summary}</div>
@@ -374,7 +426,7 @@ function showEnd() {
       <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
       <button type="button" id="recodeBtn">送信する</button>
     </div>
-    <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+    <div class="btns"><a href="${backUrl()}"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
 
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");

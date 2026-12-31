@@ -10,12 +10,12 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
+import { params, sid, MODE, PRACTICE, pickTasks, backUrl, answerButton, bindAnswer, practiceResult, practiceEnd } from "../../js/page.js";
+import { PinchZoom } from "../../js/pinch.js";
 
 const G = globalThis.BurnerGrader;
-const params = new URLSearchParams(location.search);
-const sid = params.get("sid") || "0-0-0";
 const TASK_ORDER = ["ignite", "extinguish"];
-const taskKeys = (params.get("tasks") || TASK_ORDER.join(",")).split(",").filter((k) => G.TASKS[k]);
+const taskKeys = pickTasks(TASK_ORDER);
 
 const TEXT = {
   ignite: {
@@ -32,7 +32,7 @@ const stage = document.getElementById("stage");
 const toastEl = document.getElementById("toast");
 const modalEl = document.getElementById("modal");
 const holdMark = document.getElementById("holdMark");
-document.getElementById("who").textContent = sid;
+const flameBox = document.getElementById("flameBox");
 
 // ------------------------------------------------------------
 // 3D の準備
@@ -48,6 +48,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.2);
 sun.position.set(0.3, 0.8, 0.5);
 scene.add(sun);
 const camera = new THREE.PerspectiveCamera(35, 1, 0.005, 10);
+const flameCam = new THREE.PerspectiveCamera(20, 1, 0.005, 10); // ねじを拡大しているときに、炎を映すカメラ
 
 let root;          // モデル全体（この中は mm・Z軸が上）
 const P = {};      // 名前で探した部品
@@ -57,17 +58,15 @@ const proxies = []; // 指で触りやすくするための、見えない当た
 // モデルの寸法（mm）
 const TOP = 165;                 // 筒の口の高さ。炎はここから出る
 const GAS_Z = 54, AIR_Z = 63;    // ガス調節ねじ・空気調節ねじの中心の高さ
-const SCREW_R = 14.5;            // 2つのねじの半径
 const AIR_REST = -0.9;           // 空気調節ねじを閉めきったとき、ガス調節ねじに接するように下げる量
 const GAP_PER_TURN = 2.5;        // 空気調節ねじを1回転開けたときに開く、2つのねじのすき間
 const VALVE_AXIS = [250, 0];     // 元栓のつまみの軸
 const COCK_AXIS = [30, 0];       // コックのレバーの軸
 
-const VIEWS = {
-  full: { target: [110, 0, 160], dir: [0, -1, 0.35], half: [195, 180] },
-  near: { target: [12, 0, 52], dir: [0.12, -1, 0.45], half: [62, 50] },
-};
-let view = "full";
+const VIEW = { target: [110, 0, 160], dir: [0, -1, 0.35], half: [195, 180] };
+const FLAME_VIEW = { target: [-32, 0, 240], half: [56, 95] };  // 小窓に映す範囲（炎と定規）
+const SCREW_ZOOM = 4.6;          // ねじをタップしたときの倍率
+const PX_PER_TURN = 420;         // ねじを1回転させるのに指を動かす長さ（画素）。拡大していなくても同じ
 
 async function loadModel() {
   const gltf = await new GLTFLoader().loadAsync("../../assets/models/gas_burner.glb");
@@ -100,8 +99,8 @@ async function loadModel() {
     });
   }
 
-  addProxy(P.gas_screw, "gas", new THREE.CylinderGeometry(18, 18, 9, 24).rotateX(Math.PI / 2).translate(0, 0, GAS_Z));
-  addProxy(P.air_screw, "air", new THREE.CylinderGeometry(18, 18, 9, 24).rotateX(Math.PI / 2).translate(0, 0, AIR_Z));
+  addProxy(P.gas_screw, "gas", new THREE.CylinderGeometry(20, 20, 15, 24).rotateX(Math.PI / 2).translate(0, 0, GAS_Z - 3));
+  addProxy(P.air_screw, "air", new THREE.CylinderGeometry(20, 20, 15, 24).rotateX(Math.PI / 2).translate(0, 0, AIR_Z + 3));
   addProxy(P.main_valve, "valve", new THREE.BoxGeometry(36, 36, 30).translate(VALVE_AXIS[0], 0, 58));
   addProxy(P.cock, "cock", new THREE.BoxGeometry(18, 40, 18).translate(COCK_AXIS[0], -12, 44));
   addProxy(P.match, "match", new THREE.SphereGeometry(20, 12, 8));
@@ -215,15 +214,62 @@ function placeCamera() {
   if (!w || !h || !root) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  const v = VIEWS[view];
+  const v = VIEW;
   const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   const dist = Math.max(v.half[1] / tan, v.half[0] / (tan * camera.aspect)) * 1.08;
   const d = new THREE.Vector3(...v.dir).normalize().multiplyScalar(dist);
   camera.position.copy(local(v.target[0] + d.x, v.target[1] + d.y, v.target[2] + d.z));
   camera.up.set(0, 1, 0);
   camera.lookAt(local(...v.target));
-  camera.updateProjectionMatrix();
   camera.updateMatrixWorld(); // 次の描画を待たずに、タップの判定に使えるようにする
+  applyZoom();
+}
+
+// ------------------------------------------------------------
+// 拡大・縮小（ピンチ）と、炎の小窓
+// ------------------------------------------------------------
+const pz = new PinchZoom(canvas, {
+  onChange: applyZoom,
+  onEnd: (z) => { if (S) session.log("view", "camera", { zoom: Math.round(z * 10) / 10 }); },
+  cancel: (id) => { drags.delete(id); if (S) { updateFingerHold(); paintScrews(); } },
+});
+
+/** 点（モデルの座標）が画面のどこに見えるか（左上が 0,0、右下が 1,1） */
+function screenAt(x, y, z) {
+  const p = local(x, y, z).project(camera);
+  return [(p.x + 1) / 2, (1 - p.y) / 2];
+}
+
+function applyZoom() {
+  if (!root) return;
+  pz.apply(camera, canvas.clientWidth, canvas.clientHeight);
+  // 炎のところが画面の外に出たら、小窓で見せる
+  const [fx, fy] = screenAt(0, 0, TOP + 100);
+  flameBox.hidden = !S || pz.s < 1.2 || (fx > 0.05 && fx < 0.95 && fy > 0.02 && fy < 0.95);
+}
+
+/** ねじのあたりを大きく見る */
+function zoomToScrews() {
+  pz.animateTo(pz.toBase(screenAt(6, 0, 62)), SCREW_ZOOM);
+}
+flameBox.addEventListener("click", () => pz.animateTo([0.5, 0.5], 1));
+
+/** 炎の小窓を描く */
+function renderFlameBox() {
+  const c = canvas.getBoundingClientRect(), b = flameBox.getBoundingClientRect();
+  const x = b.left - c.left, y = c.bottom - b.bottom, w = b.width, h = b.height;
+  flameCam.aspect = w / h;
+  const tan = Math.tan(THREE.MathUtils.degToRad(flameCam.fov / 2)), v = FLAME_VIEW;
+  const dist = Math.max(v.half[1] / tan, v.half[0] / (tan * flameCam.aspect));
+  flameCam.position.copy(local(v.target[0], v.target[1] - dist, v.target[2] + dist * 0.08));
+  flameCam.lookAt(local(...v.target));
+  flameCam.updateProjectionMatrix();
+  renderer.setScissorTest(true);
+  renderer.setScissor(x, y, w, h);
+  renderer.setViewport(x, y, w, h);
+  renderer.render(scene, flameCam);
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, c.width, c.height);
 }
 
 // ------------------------------------------------------------
@@ -238,7 +284,7 @@ let matchHideAt = 0;
 function setupTask() {
   key = taskKeys[ti];
   S = G.newState(key);
-  session = new Session({ studentId: sid, testId: `burner-${key}`, mode: "test" });
+  session = new Session({ studentId: sid, testId: `burner-${key}`, mode: MODE });
   // input：タッチ（指で押さえる）か、マウス（押さえるボタン）か
   session.log("start", "task", { initial: G.snapshot(S), input: TOUCH ? "touch" : "mouse" });
   drags.clear();
@@ -248,7 +294,7 @@ function setupTask() {
   smellShown = false;
   matchPivot.visible = false;
   matchPivot.position.set(MATCH_HOME[0], MATCH_HOME[1], MATCH_HOME[2]);
-  view = "full";
+  pz.reset();
   placeCamera();
   renderPanel();
   updateVisual();
@@ -316,23 +362,18 @@ function pick(e) {
   return ray;
 }
 
-function screenRadius(zMm, rMm) {
-  const r = canvas.getBoundingClientRect();
-  const a = local(0, 0, zMm).project(camera), b = local(rMm, 0, zMm).project(camera);
-  return Math.max(8, Math.abs(b.x - a.x) * r.width / 2);
-}
-
 canvas.addEventListener("pointerdown", (e) => {
   if (!root || !S || drags.has(e.pointerId)) return;
   const busy = new Set([...drags.values()].map((d) => d.kind));
   const hits = pick(e).intersectObjects(proxies, false)
     .filter((h) => h.object.userData.kind !== "match" || matchPivot.visible)
     .filter((h) => !busy.has(h.object.userData.kind)); // ほかの指で操作中の部品は選ばない
-  if (!hits.length) return;
+  if (!hits.length) { pz.down(e, null); return; }
   // マッチ・元栓・コックを優先し、2つのねじは手前（先に当たった方）を選ぶ
   const order = { match: 0, valve: 1, cock: 1, air: 2, gas: 2 };
   hits.sort((a, b) => order[a.object.userData.kind] - order[b.object.userData.kind] || a.distance - b.distance);
   const kind = hits[0].object.userData.kind;
+  if (pz.down(e, kind)) return; // 2本の指でのピンチになった
   try { canvas.setPointerCapture(e.pointerId); } catch { /* 取り込めなくても操作は続ける */ }
   let d;
   if (kind === "match") {
@@ -344,8 +385,7 @@ canvas.addEventListener("pointerdown", (e) => {
   } else if (kind === "valve" || kind === "cock") {
     d = { kind, x: e.clientX, y: e.clientY };
   } else {
-    const z = kind === "gas" ? GAS_Z : AIR_Z + AIR_REST + S.air * GAP_PER_TURN;
-    d = { kind, x: e.clientX, acc: 0, rPx: screenRadius(z, SCREW_R), blocked: false, finger: isFinger(e) };
+    d = { kind, x: e.clientX, acc: 0, blocked: false, finger: isFinger(e), x0: e.clientX, y0: e.clientY, t0: performance.now(), alone: drags.size === 0 };
   }
   drags.set(e.pointerId, d);
   if (kind === "gas" && d.finger) updateFingerHold();
@@ -367,7 +407,7 @@ canvas.addEventListener("pointermove", (e) => {
       act("match_move", "match", { near, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) });
     }
   } else if (d.kind === "gas" || d.kind === "air") {
-    d.acc += (e.clientX - d.x) / (2 * Math.PI * d.rPx);
+    d.acc += (e.clientX - d.x) / PX_PER_TURN;
     d.x = e.clientX;
     while (Math.abs(d.acc) >= G.STEP) {
       const dir = Math.sign(d.acc);
@@ -399,6 +439,9 @@ function endDrag(e) {
   }
   if (d.kind === "gas" && d.finger) updateFingerHold();
   paintScrews();
+  // ねじを軽くタップすると、ねじを大きく見る
+  if ((d.kind === "gas" || d.kind === "air") && e.type === "pointerup" && d.alone && !drags.size && pz.s < 2.5 &&
+      performance.now() - d.t0 < 350 && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 8) zoomToScrews();
 }
 canvas.addEventListener("pointerup", endDrag);
 canvas.addEventListener("pointercancel", endDrag);
@@ -487,6 +530,7 @@ function frame(ms) {
   } else smellShown = false;
 
   renderer.render(scene, camera);
+  if (!flameBox.hidden) renderFlameBox();
 }
 
 new ResizeObserver(() => placeCamera()).observe(stage);
@@ -501,6 +545,7 @@ function renderPanel() {
     <h2>${task.title}</h2>
     <p class="instruction">${TEXT[key].instruction}</p>
     <div class="howto"><ul>
+      <li>拡大：2本の指を<b>広げる</b>と大きく、<b>せばめる</b>と小さくなります${TOUCH ? "" : "（マウスはホイール）"}。ねじを<b>タップ</b>すると、ねじが大きく映り、右上に炎も見えます。</li>
       <li>ねじ：ねじの上を<b>左右になぞる</b>と回ります。${TOUCH
         ? "ねじに指を<b>置いたまま</b>にすると、そのねじを押さえたことになります（別の指で、ほかの部分を操作できます）。"
         : ""}</li>
@@ -511,35 +556,34 @@ function renderPanel() {
     <div class="btns">
       <button type="button" id="matchBtn">マッチをする</button>
       ${TOUCH ? "" : `<button type="button" id="holdBtn">ガス調節ねじを押さえる</button>`}
-      <button type="button" id="viewBtn">ねじを近くで見る</button>
+      ${answerButton()}
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
   document.getElementById("matchBtn").addEventListener("click", () => {
     matchPivot.position.set(MATCH_HOME[0], MATCH_HOME[1], MATCH_HOME[2]);
+    if (pz.s > 1) pz.animateTo([0.5, 0.5], 1); // マッチは全体を見て動かす
     act("match_strike", "match");
   });
   // マウスで操作するとき（タッチパネルのないパソコン）だけ、押さえるボタンを使う
   document.getElementById("holdBtn")?.addEventListener("click", () => setHold(!S.held));
-  const vb = document.getElementById("viewBtn");
-  vb.addEventListener("click", () => {
-    view = view === "full" ? "near" : "full";
-    vb.textContent = view === "full" ? "ねじを近くで見る" : "全体を見る";
-    session.log("view", view);
-    placeCamera();
-  });
   document.getElementById("doneBtn").addEventListener("click", submit);
+  bindAnswer(modal, "burner", key, () => ({}));
   updateVisual();
 }
 
 async function submit() {
-  const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
-    [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
-  if (i !== 1) return;
+  if (!PRACTICE) {
+    const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
+      [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
+    if (i !== 1) return;
+  }
   drags.clear();
+  pz.reset();
   session.log("submit", "task", { state: G.snapshot(S) });
   const criteria = G.grade(key, session.events);
   const score = criteria.filter((c) => c.passed).length;
   session.finish({ score, maxScore: criteria.length, criteria });
+  if (PRACTICE && await practiceResult(modal, "burner", key, criteria, {}, ti === taskKeys.length - 1)) { setupTask(); return; }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
@@ -547,7 +591,9 @@ async function submit() {
 function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
   S = null;
+  flameBox.hidden = true;
   canvas.style.visibility = "hidden";
+  if (PRACTICE) { practiceEnd(panel); return; }
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <p>先生の指示を待ちましょう。</p>
@@ -556,7 +602,7 @@ function showEnd() {
       <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
       <button type="button" id="recodeBtn">送信する</button>
     </div>
-    <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+    <div class="btns"><a href="${backUrl()}"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");
   const show = () => {
@@ -609,7 +655,7 @@ loadModel().then(() => {
   document.getElementById("loading").hidden = true;
   setupTask();
   // 動作確認用（?debug=1 のときだけ）
-  if (params.get("debug") === "1") window.__burner = { THREE, scene, camera, root, P, get S() { return S; }, act, placeCamera };
+  if (params.get("debug") === "1") window.__burner = { THREE, scene, camera, root, P, get S() { return S; }, act, placeCamera, pz, get session() { return session; }, get drags() { return drags; } };
   requestAnimationFrame(frame);
 }).catch((err) => {
   console.error(err);

@@ -12,6 +12,20 @@
 
     <form id="startForm" class="card" novalidate>
       <fieldset>
+        <legend>テスト</legend>
+        <select name="test" required><option value="">選んでください</option></select>
+        <div id="fixedTest" hidden></div>
+      </fieldset>
+
+      <fieldset id="modeField">
+        <legend>モード</legend>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="test" checked> 本番</label>
+          <label><input type="radio" name="mode" value="practice"> 練習（答えが見られる）</label>
+        </div>
+      </fieldset>
+
+      <fieldset id="numField">
         <legend>あなたの番号</legend>
         <div class="row">
           <label>学年 <select name="grade" required>
@@ -23,23 +37,13 @@
         <p class="note">名前は入力しません。</p>
       </fieldset>
 
-      <fieldset>
-        <legend>テスト</legend>
-        <select name="test" required>
-          <option value="">選んでください</option>
-          <option value="circuit">電気回路（直列・並列・電流計・電圧計）</option>
-          <option value="burner">ガスバーナー（点火・炎の調節・消火）</option>
-          <option value="microscope">顕微鏡（ピントの合わせ方・高倍率での観察）</option>
-          <option value="filtration">ろ過（泥水のろ過）</option>
-          <option value="cylinder">メスシリンダー（目盛りの読み方・水のはかりとり）</option>
-        </select>
-      </fieldset>
-
       <fieldset id="codeField">
         <legend>受付コード</legend>
         <input name="code" inputmode="numeric" autocomplete="off" maxlength="6" size="8" placeholder="6けたの数字">
         <p class="note" id="codeNote">先生が伝えた6けたの数字を入力します。</p>
       </fieldset>
+
+      <p id="practiceNote" class="note" hidden>番号や受付コードはいりません。結果は先生に送られないので、何度でも練習できます。</p>
 
       <p id="error" class="error" role="alert"></p>
       <button type="submit" class="primary" id="startBtn">はじめる</button>
@@ -50,14 +54,55 @@
 
   <script type="module">
     import { CONFIG } from "./js/config.js";
+    import { TESTS } from "./js/tests.js";
     import { pendingCount, retrySend, lastSendError, checkCode, setCode, getCode } from "./js/logger.js";
 
     const form = document.getElementById("startForm");
     const err = document.getElementById("error");
     const btn = document.getElementById("startBtn");
 
-    // 結果の送信先がなければ受付コードは不要
-    if (!CONFIG.GAS_URL) document.getElementById("codeField").hidden = true;
+    // URL での指定（先生が配る URL につける。README を参照）
+    //   ?test=burner … テストを決めておく（選ぶ欄が出ない）
+    //   &tasks=ignite … 一部の課題だけ出す　&mode=practice / test … 練習／本番に決めておく
+    const query = new URLSearchParams(location.search);
+    const fixedKey = Object.hasOwn(TESTS, query.get("test") || "") ? query.get("test") : null;
+    const tasks = fixedKey ? (query.get("tasks") || "").split(",").filter((k) => Object.hasOwn(TESTS[fixedKey].tasks, k)) : [];
+    const fixedMode = ["test", "practice"].includes(query.get("mode")) ? query.get("mode") : null;
+
+    for (const [k, t] of Object.entries(TESTS)) form.test.add(new Option(`${t.title}（${t.note}）`, k));
+    if (fixedKey) {
+      const t = TESTS[fixedKey];
+      form.test.value = fixedKey;
+      form.test.hidden = true;
+      const box = document.getElementById("fixedTest");
+      box.innerHTML = `<p class="fixed-test">${t.title}</p><ul class="fixed-tasks">${
+        (tasks.length ? tasks : Object.keys(t.tasks)).map((k) => `<li>${t.tasks[k]}</li>`).join("")}</ul>`;
+      box.hidden = false;
+    }
+    if (fixedMode) {
+      form.mode.value = fixedMode;
+      document.getElementById("modeField").hidden = true;
+    }
+    const isPractice = () => form.mode.value === "practice";
+    function showMode() {
+      const p = isPractice();
+      document.querySelector("h1").textContent = p ? "理科 実技CBT（練習）" : "理科 実技CBT";
+      document.getElementById("numField").hidden = p;
+      document.getElementById("codeField").hidden = p || !CONFIG.GAS_URL; // 結果の送信先がなければ受付コードは不要
+      document.getElementById("practiceNote").hidden = !p;
+      btn.textContent = p ? "練習をはじめる" : "はじめる";
+      err.textContent = "";
+    }
+    form.addEventListener("change", (e) => { if (e.target.name === "mode") showMode(); });
+    showMode();
+
+    function go(extra) {
+      const p = new URLSearchParams(extra);
+      if (tasks.length) p.set("tasks", tasks.join(","));
+      if (fixedKey || fixedMode) p.set("from", query.toString()); // 「はじめにもどる」で同じ画面にもどるため
+      location.href = `tests/${form.test.value}/index.html?${p}`;
+    }
+
     form.code.value = getCode();
 
     const MESSAGES = {
@@ -69,12 +114,14 @@
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       err.textContent = "";
+      if (!form.test.value) { err.textContent = "テストを選んでください。"; return; }
+      if (isPractice()) { go({ mode: "practice" }); return; }
+
       const f = new FormData(form);
       const cls = String(f.get("cls")).trim(), num = String(f.get("num")).trim();
       if (!f.get("grade") || !/^\d{1,2}$/.test(cls) || !/^\d{1,2}$/.test(num)) {
         err.textContent = "学年・組・番号を数字で入力してください。"; return;
       }
-      if (!f.get("test")) { err.textContent = "テストを選んでください。"; return; }
 
       const code = String(f.get("code") || "").trim();
       if (CONFIG.GAS_URL) {
@@ -89,8 +136,7 @@
       retrySend().then(showOutbox);
 
       const studentId = `${f.get("grade")}-${Number(cls)}-${Number(num)}`;
-      const params = new URLSearchParams({ sid: studentId });
-      location.href = `tests/${f.get("test")}/index.html?${params}`;
+      go({ sid: studentId });
     });
 
     // 未送信データがあれば表示して再送

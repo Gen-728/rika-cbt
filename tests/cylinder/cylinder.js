@@ -11,11 +11,11 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
+import { params, sid, MODE, PRACTICE, pickTasks, backUrl, answerButton, bindAnswer, practiceResult, practiceEnd } from "../../js/page.js";
+import { PinchZoom } from "../../js/pinch.js";
 
 const G = globalThis.CylinderGrader;
-const params = new URLSearchParams(location.search);
-const sid = params.get("sid") || "0-0-0";
-const taskKeys = (params.get("tasks") || "read,measure").split(",").filter((k) => G.TASKS[k]);
+const taskKeys = pickTasks(["read", "measure"]);
 const TOUCH = navigator.maxTouchPoints > 0;
 
 const panel = document.getElementById("panel");
@@ -23,10 +23,8 @@ const canvas = document.getElementById("view");
 const stageEl = document.getElementById("stage");
 const toastEl = document.getElementById("toast");
 const modalEl = document.getElementById("modal");
-const zoomBtn = document.getElementById("zoomBtn");
 const eyeTrack = document.getElementById("eyeTrack");
 const eyeKnob = document.getElementById("eyeKnob");
-document.getElementById("who").textContent = sid;
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -241,7 +239,6 @@ function local(x, y, z) { return root.localToWorld(new THREE.Vector3(x, y, z)); 
 // 目の高さとカメラ
 // ------------------------------------------------------------
 const pv = { eye: 150 };   // 指で動かしている途中の目の高さ
-let zoom = false;
 let shownLift = 0, shownTilt = 0;
 
 function placeCamera() {
@@ -251,10 +248,7 @@ function placeCamera() {
   camera.aspect = w / h;
   const eye = new THREE.Vector3(0, -EYE_D, pv.eye);
   let target, half;
-  if (zoom) { // 目の位置はそのままで、液面のあたりを大きく見る（虫めがねで見るのと同じ）
-    target = new THREE.Vector3(0, 0, G.levelZ(shownV) + shownLift);
-    half = 22;
-  } else if (key === "read") {
+  if (key === "read") {
     target = new THREE.Vector3(0, 0, 108 + shownLift * 0.6); // 手に持って上げたときも見えるように
     half = Math.max(118 + shownLift * 0.4, 80 / camera.aspect);
   } else {
@@ -266,13 +260,31 @@ function placeCamera() {
   camera.position.copy(local(eye.x, eye.y, eye.z));
   camera.up.set(0, 1, 0);
   camera.lookAt(local(target.x, target.y, target.z));
-  camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
+  // 拡大しているときは、目の高さや水の量が変わっても、液面が画面の同じところに見えるようにする
+  // （目の位置は変えないので、目の高さによる見え方のずれはそのまま）
+  camera.clearViewOffset();
+  camera.updateProjectionMatrix();
+  const p = local(0, 0, G.levelZ(shownV) + shownLift).project(camera);
+  const lv = [(p.x + 1) / 2, (1 - p.y) / 2];
+  if (levelAt) pz.follow(lv[0] - levelAt[0], lv[1] - levelAt[1]);
+  levelAt = lv;
+  pz.apply(camera, w, h);
   // 目の高さのつまみ
   const th = eyeTrack.clientHeight;
   eyeKnob.style.top = `${(1 - (pv.eye - G.EYE_MIN) / (G.EYE_MAX - G.EYE_MIN)) * th}px`;
 }
-new ResizeObserver(() => placeCamera()).observe(stageEl);
+new ResizeObserver(() => { levelAt = null; placeCamera(); }).observe(stageEl);
+
+// 拡大・縮小（ピンチ）。表示は毎フレーム placeCamera で直す
+let levelAt = null; // 直前の液面の位置（拡大していないときの画面での割合）
+const pz = new PinchZoom(canvas, {
+  max: 9,
+  pan: false, // 1本の指で上下になぞるのは、目の高さを変える操作
+  onChange: () => {},
+  onEnd: (z) => { if (S && (z >= 2) !== S.zoom) act("zoom", "camera", { on: z >= 2 }); },
+  cancel: (id) => { if (drag && drag.id === id) { setEye(drag.eye0); drag = null; } },
+});
 
 function setEye(z) { pv.eye = clamp(z, G.EYE_MIN, G.EYE_MAX); }
 function flushEye() {
@@ -311,14 +323,6 @@ for (const [id, dz] of [["eyeUp", 1], ["eyeDown", -1]]) {
   b.addEventListener("pointerleave", stop);
   b.addEventListener("pointercancel", stop);
 }
-zoomBtn.addEventListener("click", () => {
-  if (!S) return;
-  zoom = !zoom;
-  act("zoom", "camera", { on: zoom });
-  zoomBtn.classList.toggle("on", zoom);
-  zoomBtn.textContent = zoom ? "全体を見る" : "近くで見る";
-});
-
 // ------------------------------------------------------------
 // 課題と状態
 // ------------------------------------------------------------
@@ -329,12 +333,11 @@ function setupTask() {
   key = taskKeys[ti];
   const setup = G.makeSetup(key);
   S = G.newState(key, setup);
-  session = new Session({ studentId: sid, testId: `cylinder-${key}`, mode: "test" });
+  session = new Session({ studentId: sid, testId: `cylinder-${key}`, mode: MODE });
   session.log("start", "task", { setup, initial: G.snapshot(S), input: TOUCH ? "touch" : "mouse" });
   pv.eye = S.eye;
-  zoom = false;
-  zoomBtn.classList.remove("on");
-  zoomBtn.textContent = "近くで見る";
+  pz.reset();
+  levelAt = null;
   toasted.clear();
   const measure = key === "measure";
   beakerGroup.visible = measure;
@@ -380,7 +383,7 @@ function setRay(e) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
-  if (!root || !S || drag) return;
+  if (!root || !S || pz.down(e, null) || drag) return;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* 取り込めなくても続ける */ }
   drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, eye0: pv.eye, moved: false };
 });
@@ -388,7 +391,7 @@ canvas.addEventListener("pointermove", (e) => {
   if (!drag || drag.id !== e.pointerId) return;
   if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) >= 10) drag.moved = true;
   if (drag.moved) { // 指を上へ動かすと目が上がる
-    const mmPerPx = zoom ? 0.25 : (G.EYE_MAX - G.EYE_MIN) / canvas.clientHeight;
+    const mmPerPx = pz.s >= 2 ? 0.25 : (G.EYE_MAX - G.EYE_MIN) / canvas.clientHeight;
     setEye(drag.eye0 + (drag.y0 - e.clientY) * mmPerPx);
   }
 });
@@ -503,7 +506,7 @@ function renderPanel() {
       : `メスシリンダーに、水を <b>${S.target}.0 mL</b> 正しくはかりとりましょう。`}</p>
     <div class="howto"><ul>
       <li>目の高さ：右の<b>つまみ</b>を上下に動かすか、画面を<b>上下になぞる</b>と変わります（▲▼で少しずつ）。</li>
-      <li>「近くで見る」：目の位置はそのままで、液面のあたりを大きく見ます。</li>
+      <li>拡大：2本の指を<b>広げる</b>と大きく、<b>せばめる</b>と小さくなります${TOUCH ? "" : "（マウスはホイール）"}。目の高さは変わりません。</li>
       ${read ? "<li>メスシリンダー：<b>タップ</b>すると手に持ちます。もう一度タップで置きます。</li>"
         : `<li>器具：<b>タップ</b>で持つ／置く。</li>
       <li>ビーカー：持つとメスシリンダーの口に当てます。「注ぐ」を<b>押している間</b>、水が入ります。</li>
@@ -512,9 +515,11 @@ function renderPanel() {
     <div class="tools" id="tools"></div>
     ${read ? `<label class="answer">読んだ値 <input id="answer" inputmode="decimal" autocomplete="off" maxlength="6"> mL</label>` : ""}
     <div class="btns">
+      ${answerButton()}
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
   document.getElementById("doneBtn").addEventListener("click", submit);
+  bindAnswer(modal, "cylinder", key, () => ({ S }));
   renderTools();
 }
 
@@ -577,8 +582,10 @@ async function submit() {
     if (!/^\d+(\.\d+)?$/.test(answer)) { toast("読んだ値を、数字で入力しましょう。"); return; }
   }
   const msg = key === "read" ? `<p>「${answer} mL」で提出しますか？<br>提出すると、この課題には戻れません。</p>` : "<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>";
-  const i = await modal(msg, [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
-  if (i !== 1) return;
+  if (!PRACTICE) {
+    const i = await modal(msg, [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
+    if (i !== 1) return;
+  }
   flushEye();
   const ev = session.log("submit", "task", key === "read" ? { answer } : {});
   G.apply(S, ev);
@@ -586,16 +593,18 @@ async function submit() {
   const criteria = G.grade(key, session.events);
   const score = criteria.filter((c) => c.passed).length;
   session.finish({ score, maxScore: criteria.length, criteria });
+  if (PRACTICE && await practiceResult(modal, "cylinder", key, criteria, { S }, ti === taskKeys.length - 1)) { setupTask(); return; }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
 
 function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
+  pz.reset();
   S = null;
   canvas.style.visibility = "hidden";
   document.getElementById("eyeCtl").hidden = true;
-  zoomBtn.hidden = true;
+  if (PRACTICE) { practiceEnd(panel); return; }
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <p>先生の指示を待ちましょう。</p>
@@ -604,7 +613,7 @@ function showEnd() {
       <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
       <button type="button" id="recodeBtn">送信する</button>
     </div>
-    <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+    <div class="btns"><a href="${backUrl()}"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");
   const show = () => {
@@ -661,8 +670,7 @@ loadModel().then(() => {
   setupTask();
   // 動作確認用（?debug=1 のときだけ）
   if (params.get("debug") === "1") {
-    window.__cy = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, tap, flushEye, placeCamera, preview,
-      setZoom(on) { if (zoom !== on) zoomBtn.click(); }, get session() { return session; } };
+    window.__cy = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, tap, flushEye, placeCamera, preview, pz, get session() { return session; } };
   }
   requestAnimationFrame(frame);
 }).catch((err) => {

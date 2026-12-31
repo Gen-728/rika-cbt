@@ -10,11 +10,11 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
+import { params, sid, MODE, PRACTICE, pickTasks, backUrl, answerButton, bindAnswer, practiceResult, practiceEnd } from "../../js/page.js";
+import { PinchZoom } from "../../js/pinch.js";
 
 const G = globalThis.FiltrationGrader;
-const params = new URLSearchParams(location.search);
-const sid = params.get("sid") || "0-0-0";
-const taskKeys = (params.get("tasks") || "filter").split(",").filter((k) => G.TASKS[k]);
+const taskKeys = pickTasks(["filter"]);
 const TOUCH = navigator.maxTouchPoints > 0;
 
 const TEXT = {
@@ -32,7 +32,6 @@ const foldCanvas = document.getElementById("foldView");
 const foldMsg = document.getElementById("foldMsg");
 const foldInsert = document.getElementById("foldInsert");
 const foldUndo = document.getElementById("foldUndo");
-document.getElementById("who").textContent = sid;
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -80,10 +79,10 @@ const PAPER_H = 47.6;
 const TAN30 = Math.tan(30 * RAD);
 const SRC_R = 31.5;
 
+// 見る向き（大きさはピンチで変える）
 const VIEWS = {
-  full: { label: "全体", target: [10, -10, 105], dir: [0.12, -1, 0.42], half: [215, 125] },
-  top: { label: "ろうとの中", target: [0, 0, 172], dir: [0.06, -0.38, 1], half: [46, 40] },
-  stem: { label: "ろうとのあし", target: [0, 0, 70], dir: [0.25, -1, 0.35], half: [70, 58] },
+  full: { label: "正面から見る", target: [10, -10, 105], dir: [0.12, -1, 0.42], half: [215, 125] },
+  top: { label: "上から見る", target: [0, 0, 172], dir: [0.06, -0.38, 1], half: [46, 40] },
 };
 let view = "full";
 
@@ -240,9 +239,16 @@ function placeCamera() {
   camera.position.copy(local(v.target[0] + d.x, v.target[1] + d.y, v.target[2] + d.z));
   camera.up.set(0, 1, 0);
   camera.lookAt(local(...v.target));
-  camera.updateProjectionMatrix();
+  pz.apply(camera, w, h);
   camera.updateMatrixWorld();
 }
+
+// 拡大・縮小（ピンチ）
+const pz = new PinchZoom(canvas, {
+  onChange: () => { if (root) pz.apply(camera, canvas.clientWidth, canvas.clientHeight); },
+  onEnd: (z) => { if (S) session.log("camera", view, { zoom: r1(z) }); },
+  cancel: (id) => { if (drags.delete(id)) flushAll(); },
+});
 
 // ------------------------------------------------------------
 // 課題と状態
@@ -255,13 +261,14 @@ let washStart = -1e9; // 洗浄びんで水をかけ始めた時刻
 function setupTask() {
   key = taskKeys[ti];
   S = G.newState(key);
-  session = new Session({ studentId: sid, testId: `filtration-${key}`, mode: "test" });
+  session = new Session({ studentId: sid, testId: `filtration-${key}`, mode: MODE });
   session.log("start", "task", { initial: G.snapshot(S), input: TOUCH ? "touch" : "mouse" });
   Object.assign(pv, { phi: S.phi, ox: S.ox, oy: S.oy, theta: S.theta, tilt: S.tilt });
   toasted.clear();
   drags.clear();
   washStart = -1e9;
   view = "full";
+  pz.reset();
   foldEl.hidden = true;
   placeCamera();
   renderPanel();
@@ -367,9 +374,10 @@ canvas.addEventListener("pointerdown", (e) => {
     if (k === "paper_flat") return !S.paperIn;
     return ![...drags.values()].some((d) => d.kind === k);
   });
-  if (!hits.length) return;
+  if (!hits.length) { pz.down(e, null); return; }
   hits.sort((a, b) => ORDER[a.object.userData.kind] - ORDER[b.object.userData.kind] || a.distance - b.distance);
   let kind = hits[0].object.userData.kind;
+  if (pz.down(e, kind)) return; // 2本の指でのピンチになった
   let aim = false;
   // ガラス棒を持っているときに、ろうとの中（ろ紙の上）をさわると、先がそこへ動く
   if (kind === "funnel" && S.rod === "hand" && !drags.size) {
@@ -793,32 +801,38 @@ function renderPanel() {
     <h2>${task.title}</h2>
     <p class="instruction">${TEXT[key]}</p>
     <div class="howto"><ul>
+      <li>拡大：2本の指を<b>広げる</b>と大きく、<b>せばめる</b>と小さくなります${TOUCH ? "" : "（マウスはホイール）"}。</li>
       <li>ろ紙：机の上のろ紙を<b>タップ</b>して折ります。</li>
       <li>洗浄びん：<b>タップ</b>すると、ろうとの中に水をかけます。</li>
       <li>ろうと：ろうとのふちか、あしを<b>左右になぞる</b>と回ります。</li>
       <li>下のビーカー：<b>なぞる</b>と動きます。</li>
-      <li>ガラス棒：<b>タップ</b>で持つ／置く。持っているときは、ろうとの中の<b>当てたいところをさわる</b>と、先がそこへ動きます（「ろうとの中」で見ると合わせやすい）。</li>
+      <li>ガラス棒：<b>タップ</b>で持つ／置く。持っているときは、ろうとの中の<b>当てたいところをさわる</b>と、先がそこへ動きます（「上から見る」と合わせやすい）。</li>
       <li>泥水のビーカー：<b>タップ</b>で持つ／置く。持っているときは<b>左になぞる</b>と傾き、右になぞるともどります。</li>
     </ul></div>
-    <div class="views">${Object.entries(VIEWS).map(([k, v]) =>
-      `<button type="button" data-view="${k}" class="${k === view ? "on" : ""}">${v.label}</button>`).join("")}</div>
     <div class="btns">
+      <div class="views">${Object.entries(VIEWS).map(([k, v]) =>
+      `<button type="button" data-view="${k}" class="${k === view ? "on" : ""}">${v.label}</button>`).join("")}</div>
+      ${answerButton()}
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
   panel.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
     view = b.dataset.view;
     session.log("camera", view);
+    pz.reset();
     placeCamera();
     panel.querySelectorAll("[data-view]").forEach((x) => x.classList.toggle("on", x.dataset.view === view));
   }));
   document.getElementById("doneBtn").addEventListener("click", submit);
+  bindAnswer(modal, "filtration", key, () => ({}));
 }
 
 async function submit() {
   flushAll();
-  const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
-    [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
-  if (i !== 1) return;
+  if (!PRACTICE) {
+    const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
+      [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
+    if (i !== 1) return;
+  }
   drags.clear();
   flushAll();
   // 提出の時刻まで液の流れを進めた状態を、提出の記録に入れる
@@ -828,16 +842,19 @@ async function submit() {
   const criteria = G.grade(key, session.events);
   const score = criteria.filter((c) => c.passed).length;
   session.finish({ score, maxScore: criteria.length, criteria });
+  if (PRACTICE && await practiceResult(modal, "filtration", key, criteria, {}, ti === taskKeys.length - 1)) { setupTask(); return; }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
 
 function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
+  pz.reset();
   S = null;
   amountEl.textContent = "";
   foldEl.hidden = true;
   canvas.style.visibility = "hidden";
+  if (PRACTICE) { practiceEnd(panel); return; }
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <p>先生の指示を待ちましょう。</p>
@@ -846,7 +863,7 @@ function showEnd() {
       <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
       <button type="button" id="recodeBtn">送信する</button>
     </div>
-    <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+    <div class="btns"><a href="${backUrl()}"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");
   const show = () => {
@@ -900,7 +917,7 @@ loadModel().then(() => {
   setupTask();
   // 動作確認用（?debug=1 のときだけ）
   if (params.get("debug") === "1") {
-    window.__ft = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, flushAll, placeCamera, preview,
+    window.__ft = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, flushAll, placeCamera, preview, pz,
       get session() { return session; } };
   }
   requestAnimationFrame(frame);

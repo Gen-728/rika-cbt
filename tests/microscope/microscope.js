@@ -10,12 +10,12 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Session, pendingCount, retrySend, lastSendError, checkCode, setCode } from "../../js/logger.js";
+import { params, sid, MODE, PRACTICE, pickTasks, backUrl, answerButton, bindAnswer, practiceResult, practiceEnd } from "../../js/page.js";
+import { PinchZoom } from "../../js/pinch.js";
 
 const G = globalThis.MicroscopeGrader;
-const params = new URLSearchParams(location.search);
-const sid = params.get("sid") || "0-0-0";
 const TASK_ORDER = ["low", "high"];
-const taskKeys = (params.get("tasks") || TASK_ORDER.join(",")).split(",").filter((k) => G.TASKS[k]);
+const taskKeys = pickTasks(TASK_ORDER);
 const TOUCH = navigator.maxTouchPoints > 0;
 
 const TEXT = {
@@ -34,8 +34,8 @@ const padEl = document.getElementById("pad");
 const padCanvas = document.getElementById("padView");
 const knobDrum = document.getElementById("knobDrum");
 const mirrorDrum = document.getElementById("mirrorDrum");
-document.getElementById("who").textContent = sid;
 
+const r1 = (v) => Math.round(v * 10) / 10;
 const r2 = (v) => Math.round(v * 100) / 100;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -60,11 +60,8 @@ let stageGroup, slideGroup, revolverPivot, diaPivot, mirrorPivot, knobPivot;
 const clipPivot = {};
 const proxies = [];
 
-const VIEWS = {
-  full: { target: [2, 0, 116], dir: [0.25, -1, 0.3], half: [100, 122] },
-  near: { target: [8, 0, 104], dir: [0.15, -1, 0.12], half: [56, 38] },
-};
-let view = "full";
+// 対物レンズとプレパラートのすき間も見えるよう、少し低いところから見る
+const VIEW = { target: [2, 0, 116], dir: [0.25, -1, 0.18], half: [100, 122] };
 
 const NAMES = ["stand", "head", "eyepiece", "revolver", "obj4", "obj10", "obj40", "stage", "diaphragm",
   "slide", "cover", "label", "clip_l", "clip_r", "mirror", "knob"];
@@ -175,18 +172,25 @@ function placeCamera() {
   if (w && h && root) {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
-    const v = VIEWS[view];
+    const v = VIEW;
     const tan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
     const dist = Math.max(v.half[1] / tan, v.half[0] / (tan * camera.aspect)) * 1.08;
     const d = new THREE.Vector3(...v.dir).normalize().multiplyScalar(dist);
     camera.position.copy(local(v.target[0] + d.x, v.target[1] + d.y, v.target[2] + d.z));
     camera.up.set(0, 1, 0);
     camera.lookAt(local(...v.target));
-    camera.updateProjectionMatrix();
+    pz.apply(camera, w, h);
     camera.updateMatrixWorld(); // 次の描画を待たずに、タップの判定に使えるようにする
   }
   sizeEye();
 }
+
+// 拡大・縮小（ピンチ）
+const pz = new PinchZoom(canvas, {
+  onChange: () => { if (root) pz.apply(camera, canvas.clientWidth, canvas.clientHeight); },
+  onEnd: (z) => { if (S) session.log("camera", "camera", { zoom: r1(z) }); },
+  cancel: (id) => { if (drags.delete(id)) flushAll(); },
+});
 
 // ------------------------------------------------------------
 // 課題と状態
@@ -201,7 +205,7 @@ const CLIP_OFF = { clip_l: 1.2, clip_r: -1.2 };         // 外したクリップ
 function setupTask() {
   key = taskKeys[ti];
   S = G.newState(key);
-  session = new Session({ studentId: sid, testId: `microscope-${key}`, mode: "test" });
+  session = new Session({ studentId: sid, testId: `microscope-${key}`, mode: MODE });
   session.log("start", "task", { initial: G.snapshot(S), input: TOUCH ? "touch" : "mouse" });
   Object.assign(pv, { s: S.s, mirror: S.mirror, px: S.px, py: S.py });
   anim.rev = -S.obj * 2 * Math.PI / 3;
@@ -210,7 +214,7 @@ function setupTask() {
   anim.clip_r = S.clipR ? 0 : CLIP_OFF.clip_r;
   Object.assign(shown, anim);
   drags.clear();
-  view = "full";
+  pz.reset();
   showEye(false);
   placeCamera();
   renderPanel();
@@ -277,10 +281,11 @@ function pick(e) {
 canvas.addEventListener("pointerdown", (e) => {
   if (!root || !S || drags.has(e.pointerId)) return;
   const hits = pick(e).intersectObjects(proxies, false);
-  if (!hits.length) return;
+  if (!hits.length) { pz.down(e, null); return; }
   const order = { clip_l: 0, clip_r: 0, diaphragm: 1, revolver: 2, knob: 3, mirror: 4 };
   hits.sort((a, b) => order[a.object.userData.kind] - order[b.object.userData.kind] || a.distance - b.distance);
   const kind = hits[0].object.userData.kind;
+  if (pz.down(e, kind)) return; // 2本の指でのピンチになった
   if ((kind === "clip_l" || kind === "clip_r") && !S.slide) return;
   try { canvas.setPointerCapture(e.pointerId); } catch { /* 取り込めなくても続ける */ }
   drags.set(e.pointerId, { kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY });
@@ -537,6 +542,7 @@ function renderPanel() {
     <h2>${task.title}</h2>
     <p class="instruction">${TEXT[key]}</p>
     <div class="howto"><ul>
+      <li>拡大：2本の指を<b>広げる</b>と大きく、<b>せばめる</b>と小さくなります${TOUCH ? "" : "（マウスはホイール）"}。</li>
       <li>調節ねじ：ねじの上を<b>上下になぞる</b>と回ります。</li>
       <li>レボルバー：<b>タップ</b>すると回ります（左右になぞると、その向きに回ります）。</li>
       <li>反射鏡：<b>上下になぞる</b>と向きが変わります。</li>
@@ -547,7 +553,7 @@ function renderPanel() {
     <div class="btns">
       ${key === "low" ? `<button type="button" id="placeBtn">プレパラートをのせる</button>` : ""}
       <button type="button" id="eyeBtn">接眼レンズをのぞく</button>
-      <button type="button" id="viewBtn">ステージを近くで見る</button>
+      ${answerButton()}
       <button type="button" id="doneBtn" class="primary">できた</button>
     </div>`;
   document.getElementById("placeBtn")?.addEventListener("click", () => {
@@ -560,13 +566,8 @@ function renderPanel() {
     act("view", mode);
     showEye(mode === "eyepiece");
   });
-  document.getElementById("viewBtn").addEventListener("click", () => {
-    view = view === "full" ? "near" : "full";
-    session.log("camera", view);
-    placeCamera();
-    renderButtons();
-  });
   document.getElementById("doneBtn").addEventListener("click", submit);
+  bindAnswer(modal, "microscope", key, () => ({}));
   renderButtons();
 }
 
@@ -576,31 +577,34 @@ function renderButtons() {
   if (pb) pb.disabled = !S || S.slide || eye;
   const eb = document.getElementById("eyeBtn");
   if (eb) eb.textContent = eye ? "顕微鏡を横から見る" : "接眼レンズをのぞく";
-  const vb = document.getElementById("viewBtn");
-  if (vb) { vb.disabled = eye; vb.textContent = view === "full" ? "ステージを近くで見る" : "全体を見る"; }
 }
 
 async function submit() {
   flushAll();
-  const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
-    [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
-  if (i !== 1) return;
+  if (!PRACTICE) {
+    const i = await modal("<p>これで提出しますか？<br>提出すると、この課題には戻れません。</p>",
+      [{ label: "もどる" }, { label: "提出する", cls: "primary" }]);
+    if (i !== 1) return;
+  }
   drags.clear(); padDrag = null; drumDrag = null;
   flushAll();
   session.log("submit", "task", { state: G.snapshot(S) });
   const criteria = G.grade(key, session.events);
   const score = criteria.filter((c) => c.passed).length;
   session.finish({ score, maxScore: criteria.length, criteria });
+  if (PRACTICE && await practiceResult(modal, "microscope", key, criteria, {}, ti === taskKeys.length - 1)) { setupTask(); return; }
   ti++;
   if (ti < taskKeys.length) setupTask(); else showEnd();
 }
 
 function showEnd() {
   document.getElementById("taskNo").textContent = "おわり";
+  pz.reset();
   S = null;
   showEye(false);
   padEl.hidden = true;
   canvas.style.visibility = "hidden";
+  if (PRACTICE) { practiceEnd(panel); return; }
   panel.innerHTML = `
     <h2>おつかれさまでした</h2>
     <p>先生の指示を待ちましょう。</p>
@@ -609,7 +613,7 @@ function showEnd() {
       <label>受付コード <input id="recodeInput" inputmode="numeric" maxlength="6" size="8"></label>
       <button type="button" id="recodeBtn">送信する</button>
     </div>
-    <div class="btns"><a href="../../index.html"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
+    <div class="btns"><a href="${backUrl()}"><button type="button" style="width:100%">はじめにもどる</button></a></div>`;
   const state = document.getElementById("sendState");
   const recode = document.getElementById("recode");
   const show = () => {
@@ -663,7 +667,7 @@ loadModel().then(() => {
   setupTask();
   // 動作確認用（?debug=1 のときだけ）
   if (params.get("debug") === "1") {
-    window.__ms = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, flushAll, placeCamera, turnRevolver, turnDiaphragm,
+    window.__ms = { THREE, scene, camera, root, P, pv, get S() { return S; }, act, flushAll, placeCamera, pz, turnRevolver, turnDiaphragm,
       get session() { return session; } };
   }
   requestAnimationFrame(frame);

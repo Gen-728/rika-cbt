@@ -21,7 +21,7 @@ export class Session {
    * @param {object} p
    * @param {string} p.studentId  例 "2-3-15"（学年-組-番号。氏名は扱わない）
    * @param {string} p.testId     例 "circuit-series"
-   * @param {"test"} [p.mode]
+   * @param {"test"|"practice"} [p.mode]
    */
   constructor({ studentId, testId, mode = "test" }) {
     this.id = `${studentId}_${testId}_${Date.now().toString(36)}`;
@@ -47,6 +47,7 @@ export class Session {
 
   /** テスト終了：結果とログをまとめて送信キューへ */
   async finish(result) {
+    if (this.mode === "practice") return true; // 練習の結果は送らない
     outbox.enqueue({
       type: "session",
       code: this.code,

@@ -45,3 +45,4 @@
 #pad[hidden] { display: none; }
 #stage.eyeMode #pad { left: auto; right: 12px; bottom: auto; top: 12px; }
 #padView { width: 220px; height: 120px; display: block; touch-action: none; border-radius: 6px; background: #2e3238; }
+#stage.eyeMode .pz-reset { display: none; }

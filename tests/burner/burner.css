@@ -16,3 +16,13 @@
 #panel .howto ul { margin: 0; padding-left: 1.2em; }
 .btns button.on { background: #c9a13b; color: #1d2330; border-color: #a8832a; font-weight: 700; }
 .btns button:disabled { opacity: 0.5; }
+
+/* ねじを拡大しているときに、炎を映す小窓（中身は canvas に描く） */
+#flameBox {
+  position: absolute; right: 10px; top: 10px; width: clamp(120px, 27%, 230px); height: 48%;
+  border: 3px solid #1d2330; border-radius: 4px; background: none; padding: 0; display: block;
+}
+#flameBox span {
+  position: absolute; left: 0; right: 0; bottom: 0; background: rgba(29,35,48,.85); color: #fff;
+  font-size: 0.85rem; font-weight: 700; padding: 4px;
+}
